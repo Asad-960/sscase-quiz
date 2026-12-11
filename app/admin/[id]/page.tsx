@@ -15,6 +15,8 @@ import {
   CheckCircle2,
 } from "lucide-react";
 
+const instantMode = false;
+
 export default function LiveAdminMonitor() {
   const { id } = useParams<{ id: string }>();
   const [quiz, setQuiz] = useState<QuizRecord | null>(null);
