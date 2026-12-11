@@ -1,5 +1,5 @@
 "use client";
-
+import { Suspense } from "react";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import * as XLSX from "xlsx";
@@ -15,9 +15,10 @@ import {
   CheckCircle2,
 } from "lucide-react";
 
-const instantMode = false;
 
-export default function LiveAdminMonitor() {
+
+
+function LiveAdminMonitorInner() {
   const { id } = useParams<{ id: string }>();
   const [quiz, setQuiz] = useState<QuizRecord | null>(null);
   const [attempts, setAttempts] = useState<AttemptRecord[]>([]);
@@ -336,5 +337,13 @@ export default function LiveAdminMonitor() {
         </div>
       </div>
     </main>
+  );
+}
+
+export default function LiveAdminMonitor() {
+  return (
+    <Suspense fallback={<div>Loading...</div>}>
+      <LiveAdminMonitorInner />
+    </Suspense>
   );
 }
