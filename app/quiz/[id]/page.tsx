@@ -26,7 +26,7 @@ function shuffleArray<T>(arr: T[]): T[] {
   return copy;
 }
 
-export default function StudentExamPortal() {
+function StudentExamPortalInner() {
   const { id } = useParams<{ id: string }>();
   const [quiz, setQuiz] = useState<QuizRecord | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -548,5 +548,13 @@ export default function StudentExamPortal() {
         </div>
       </div>
     </main>
+  );
+}
+
+export default function StudentExamPortal() {
+  return (
+    <Suspense fallback={<div>Loading...</div>}>
+      <StudentExamPortalInner />
+    </Suspense>
   );
 }
