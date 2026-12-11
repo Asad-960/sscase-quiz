@@ -15,7 +15,7 @@ import {
   GraduationCap,
 } from "lucide-react";
 
-export const instant = false;
+const instantMode = false;
 
 function shuffleArray<T>(arr: T[]): T[] {
   const copy = [...arr];
