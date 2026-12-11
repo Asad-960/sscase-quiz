@@ -1,5 +1,5 @@
 "use client";
-
+import { Suspense } from "react";
 import { useEffect, useState, useCallback, useRef } from "react";
 import { useParams } from "next/navigation";
 import { supabase, QuizRecord, QuestionItem, GradedAnswer } from "@/lib/supabase";
@@ -14,6 +14,8 @@ import {
   AlertTriangle,
   GraduationCap,
 } from "lucide-react";
+
+export const instant = false;
 
 function shuffleArray<T>(arr: T[]): T[] {
   const copy = [...arr];
