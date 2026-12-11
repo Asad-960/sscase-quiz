@@ -1,11 +1,11 @@
 import { createClient } from "@supabase/supabase-js";
 
-const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder.supabase.co";
-const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "placeholder-anon-key";
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
-export interface UserProfile {
+export type UserProfile = {
   id: string;
   full_name: string;
   roll_no: string;
@@ -13,16 +13,16 @@ export interface UserProfile {
   email: string;
   role: "student" | "admin";
   created_at: string;
-}
+};
 
-export interface QuestionItem {
+export type QuestionItem = {
   question: string;
   options: string[];
   correctAnswer: string;
   explanation?: string;
-}
+};
 
-export interface QuizSettings {
+export type QuizSettings = {
   questionCount: number;
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
@@ -31,9 +31,10 @@ export interface QuizSettings {
   showReviewAfterSubmit: boolean;
   trackTabSwitches: boolean;
   allowRetakes: boolean;
-}
+  allowExplanation?: boolean;
+};
 
-export interface QuizRecord {
+export type QuizRecord = {
   id: string;
   title: string;
   course_code: string;
@@ -41,19 +42,18 @@ export interface QuizRecord {
   is_active: boolean;
   questions: QuestionItem[];
   settings: QuizSettings;
-  created_by: string | null;
   created_at: string;
-}
+};
 
-export interface GradedAnswer {
+export type GradedAnswer = {
   question: string;
   chosen: string;
   correct: string;
   isCorrect: boolean;
   explanation?: string;
-}
+};
 
-export interface AttemptRecord {
+export type AttemptRecord = {
   id: string;
   quiz_id: string;
   user_id: string;
@@ -68,4 +68,4 @@ export interface AttemptRecord {
   answers: GradedAnswer[];
   started_at: string;
   submitted_at: string | null;
-}
+};

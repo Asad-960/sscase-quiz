@@ -17,7 +17,6 @@ type RateLimitEntry = {
   lockedUntil: number;
 };
 
-// In-memory IP rate-limit store
 const ipRateLimits = new Map<string, RateLimitEntry>();
 
 function sha256(value: string): Buffer {
@@ -61,7 +60,6 @@ export async function loginAsAdmin(passcode: string): Promise<{ ok: boolean; err
   const forwardedFor = headerStore.get("x-forwarded-for") || "";
   const clientIp = forwardedFor.split(",")[0]?.trim() || headerStore.get("x-real-ip") || "unknown";
 
-  // Check IP-based rate limit
   const ipRecord = ipRateLimits.get(clientIp);
   if (ipRecord && ipRecord.lockedUntil > now) {
     const minsLeft = Math.ceil((ipRecord.lockedUntil - now) / 60000);
@@ -71,7 +69,6 @@ export async function loginAsAdmin(passcode: string): Promise<{ ok: boolean; err
     };
   }
 
-  // Check cookie-based rate limit (persists across serverless cold starts)
   const rlCookieRaw = cookieStore.get(RATE_LIMIT_COOKIE_NAME)?.value;
   let cookieCount = 0;
   if (rlCookieRaw) {
@@ -91,7 +88,6 @@ export async function loginAsAdmin(passcode: string): Promise<{ ok: boolean; err
   const isValid = trimmed.length > 0 && timingSafeMatch(trimmed, expectedPasscode);
 
   if (!isValid) {
-    // Artificial delay to throttle automated brute-force scripts
     await new Promise((resolve) => setTimeout(resolve, 600));
 
     const baseCount =
@@ -127,7 +123,6 @@ export async function loginAsAdmin(passcode: string): Promise<{ ok: boolean; err
     };
   }
 
-  // Clear rate limit records on valid sign-in
   ipRateLimits.delete(clientIp);
   cookieStore.delete(RATE_LIMIT_COOKIE_NAME);
 
@@ -221,6 +216,28 @@ export async function toggleQuizRetakesAction(
   return { ok: true };
 }
 
+export async function toggleQuizExplanationAction(
+  quizId: string,
+  currentSettings: QuizSettings,
+  allowExplanation: boolean
+): Promise<{ ok: boolean; error?: string }> {
+  const isAdmin = await checkAdminSession();
+  if (!isAdmin) return { ok: false, error: "Unauthorized." };
+
+  const updatedSettings: QuizSettings = {
+    ...currentSettings,
+    allowExplanation,
+  };
+
+  const { error } = await supabaseAdmin
+    .from("quizzes")
+    .update({ settings: updatedSettings })
+    .eq("id", quizId);
+
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+}
+
 export async function deleteQuizAction(quizId: string): Promise<{ ok: boolean; error?: string }> {
   const isAdmin = await checkAdminSession();
   if (!isAdmin) return { ok: false, error: "Unauthorized." };
@@ -234,6 +251,7 @@ export type SanitizedQuestion = {
   qIndex: number;
   question: string;
   options: string[];
+  hasExplanation: boolean;
 };
 
 export async function startStudentAttemptAction(payload: {
@@ -262,7 +280,6 @@ export async function startStudentAttemptAction(payload: {
     return { ok: false, error: "This assessment is currently closed by the instructor." };
   }
 
-  // Server-side retake enforcement
   const { data: priorCompleted } = await supabaseAdmin
     .from("attempts")
     .select("id")
@@ -275,11 +292,13 @@ export async function startStudentAttemptAction(payload: {
     return { ok: false, error: "Retakes are disabled for this assessment." };
   }
 
+  const allowExplanation = Boolean(quiz.settings?.allowExplanation);
   const allQuestions: QuestionItem[] = Array.isArray(quiz.questions) ? quiz.questions : [];
-  let indexedPool = allQuestions.map((q, idx) => ({
+  let indexedPool: SanitizedQuestion[] = allQuestions.map((q, idx) => ({
     qIndex: idx,
     question: q.question,
     options: [...q.options],
+    hasExplanation: allowExplanation && Boolean(q.explanation && q.explanation.trim().length > 0),
   }));
 
   if (quiz.settings?.shuffleQuestions) {
@@ -323,6 +342,47 @@ export async function startStudentAttemptAction(payload: {
   };
 }
 
+export async function getQuestionExplanationAction(payload: {
+  attemptId: string;
+  userId: string;
+  qIndex: number;
+}): Promise<{ ok: boolean; error?: string; explanation?: string }> {
+  const { data: attempt, error: attErr } = await supabaseAdmin
+    .from("attempts")
+    .select("quiz_id, user_id")
+    .eq("id", payload.attemptId)
+    .single();
+
+  if (attErr || !attempt || attempt.user_id !== payload.userId) {
+    return { ok: false, error: "Unauthorized request." };
+  }
+
+  const { data: quiz, error: quizErr } = await supabaseAdmin
+    .from("quizzes")
+    .select("questions, settings")
+    .eq("id", attempt.quiz_id)
+    .single();
+
+  if (quizErr || !quiz) {
+    return { ok: false, error: "Assessment not found." };
+  }
+
+  if (!quiz.settings?.allowExplanation) {
+    return { ok: false, error: "Explanations are disabled for this assessment." };
+  }
+
+  const bank: QuestionItem[] = Array.isArray(quiz.questions) ? quiz.questions : [];
+  const item = bank[payload.qIndex];
+  if (!item) {
+    return { ok: false, error: "Question not found." };
+  }
+
+  return {
+    ok: true,
+    explanation: item.explanation?.trim() || "No explanation note was provided for this question.",
+  };
+}
+
 export async function submitStudentAttemptAction(payload: {
   attemptId: string;
   userId: string;
@@ -349,7 +409,6 @@ export async function submitStudentAttemptAction(payload: {
     return { ok: false, error: "Unauthorized submission." };
   }
 
-  // Idempotent return if already submitted
   if (attempt.status === "completed") {
     return {
       ok: true,

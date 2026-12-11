@@ -11,6 +11,7 @@ import {
   createQuizAction,
   toggleQuizActiveAction,
   toggleQuizRetakesAction,
+  toggleQuizExplanationAction,
   deleteQuizAction,
 } from "../actions";
 import {
@@ -32,6 +33,7 @@ import {
   Power,
   LayoutList,
   RotateCcw,
+  Lightbulb,
 } from "lucide-react";
 
 const SAMPLE_JSON = [
@@ -78,6 +80,7 @@ export default function AdminCommandCenter() {
   const [showReviewAfterSubmit, setShowReviewAfterSubmit] = useState(true);
   const [trackTabSwitches, setTrackTabSwitches] = useState(true);
   const [allowRetakes, setAllowRetakes] = useState(true);
+  const [allowExplanation, setAllowExplanation] = useState(false);
   const [publishing, setPublishing] = useState(false);
 
   const loadQuizzesAndCounts = async () => {
@@ -133,6 +136,20 @@ export default function AdminCommandCenter() {
     }
   };
 
+  const handleToggleExplanation = async (quiz: QuizRecord) => {
+    const nextExp = !quiz.settings.allowExplanation;
+    setQuizzes((prev) =>
+      prev.map((q) =>
+        q.id === quiz.id ? { ...q, settings: { ...q.settings, allowExplanation: nextExp } } : q
+      )
+    );
+    const res = await toggleQuizExplanationAction(quiz.id, quiz.settings, nextExp);
+    if (!res.ok) {
+      alert(res.error || "Failed to update explanation setting.");
+      await loadQuizzesAndCounts();
+    }
+  };
+
   const handleDeleteQuiz = async (quiz: QuizRecord) => {
     const confirmed = window.confirm(
       `Delete "${quiz.title}" permanently? All student attempts and scores for this quiz will also be deleted.`
@@ -184,13 +201,17 @@ export default function AdminCommandCenter() {
                   .map((o) => (o !== undefined ? String(o).trim() : ""))
                   .filter(Boolean);
             const rawAns = String(item.correctAnswer ?? item.answer ?? "").trim();
+            const rawExp = item.explanation ?? item.note ?? item.notes;
 
             if (!qText || opts.length < 2 || !rawAns) continue;
             parsed.push({
               question: qText,
               options: opts,
               correctAnswer: normalizeAnswer(rawAns, opts),
-              explanation: item.explanation ? String(item.explanation).trim() : undefined,
+              explanation:
+                rawExp !== undefined && rawExp !== null && String(rawExp).trim() !== ""
+                  ? String(rawExp).trim()
+                  : undefined,
             });
           }
 
@@ -256,7 +277,7 @@ export default function AdminCommandCenter() {
       URL.revokeObjectURL(url);
     } else {
       const ws = XLSX.utils.aoa_to_sheet([
-        ["Question", "Option A", "Option B", "Option C", "Option D", "Correct Answer", "Explanation (Optional)"],
+        ["Question", "Option A", "Option B", "Option C", "Option D", "Correct Answer", "Note / Explanation"],
         [
           "Which data structure operates on a LIFO principle?",
           "Queue",
@@ -264,7 +285,7 @@ export default function AdminCommandCenter() {
           "Linked List",
           "Hash Table",
           "Stack",
-          "Stacks push and pop from the top.",
+          "Stacks push and pop elements from the top.",
         ],
         [
           "What is the worst-case time complexity of Binary Search?",
@@ -273,7 +294,7 @@ export default function AdminCommandCenter() {
           "O(n)",
           "O(n log n)",
           "B",
-          "Halves the search space on each step.",
+          "Binary search halves the search space on each step.",
         ],
       ]);
       const wb = XLSX.utils.book_new();
@@ -309,6 +330,7 @@ export default function AdminCommandCenter() {
         showReviewAfterSubmit,
         trackTabSwitches,
         allowRetakes,
+        allowExplanation,
       },
     });
 
@@ -346,6 +368,8 @@ export default function AdminCommandCenter() {
     );
   }
 
+  const notesCount = questions.filter((q) => Boolean(q.explanation)).length;
+
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
@@ -355,7 +379,7 @@ export default function AdminCommandCenter() {
               <BookOpen className="w-4 h-4" />
             </div>
             <div>
-              <span className="font-bold text-slate-900 tracking-tight">Quiz @ Case</span>
+              <span className="font-bold text-slate-900 tracking-tight">UniAssess</span>
               <span className="ml-2 text-[11px] font-semibold uppercase tracking-wider bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded">
                 Admin Console
               </span>
@@ -393,63 +417,7 @@ export default function AdminCommandCenter() {
             </button>
             <button
               onClick={() => setActiveTab("create")}
-              className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition ${
-                activeTab === "create"
-                  ? "bg-blue-900 text-white"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <Plus className="w-3.5 h-3.5" /> Create New Quiz
-            </button>
-          </div>
-        </div>
-
-        {activeTab === "manage" ? (
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            {quizzes.length === 0 ? (
-              <div className="p-14 text-center space-y-3">
-                <p className="text-slate-600 font-medium text-sm">No quizzes created yet.</p>
-                <button
-                  onClick={() => setActiveTab("create")}
-                  className="bg-blue-900 hover:bg-blue-800 text-white text-xs font-semibold px-4 py-2.5 rounded-xl inline-flex items-center gap-1.5"
-                >
-                  <Plus className="w-4 h-4" /> Create Your First Quiz
-                </button>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                    <tr>
-                      <th className="py-3.5 px-4">Course &amp; Quiz Title</th>
-                      <th className="py-3.5 px-4">Pool / Exam</th>
-                      <th className="py-3.5 px-4">Attempts</th>
-                      <th className="py-3.5 px-4">Access &amp; Retakes</th>
-                      <th className="py-3.5 px-4 text-right">Controls</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {quizzes.map((q) => (
-                      <tr key={q.id} className="hover:bg-slate-50/70 transition">
-                        <td className="py-4 px-4">
-                          <div className="flex items-center gap-2">
-                            {q.course_code && (
-                              <span className="font-mono font-semibold text-blue-900 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded text-[11px]">
-                                {q.course_code}
-                              </span>
-                            )}
-                            <span className="font-bold text-slate-900 text-sm">{q.title}</span>
-                          </div>
-                          <div className="text-[11px] text-slate-400 mt-1">
-                            Created {new Date(q.created_at).toLocaleDateString()} • Invigilator Passcode:{" "}
-                            <span className="font-mono text-slate-600">{q.admin_code}</span>
-                          </div>
-                        </td>
-
-                        <td className="py-4 px-4 text-slate-600 tabular-nums">
-                          {q.settings.questionCount} of {q.questions.length} Qs
-                          <div className="text-[11px] text-slate-400">
-                            {q.settings.timerMinutes > 0 ? `${q.settings.timerMinutes} mins` : "Untimed"}
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition ${ activeTab === "create" ? "bg-blue-900 text-white" : "text-slate-600 hover:text-slate-900" }`} > <Plus className="w-3.5 h-3.5" /> Create New Quiz </button> </div> </div>  {activeTab === "manage" ? ( <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden"> {quizzes.length === 0 ? ( <div className="p-14 text-center space-y-3"> <p className="text-slate-600 font-medium text-sm">No quizzes created yet.</p> <button onClick={() => setActiveTab("create")} className="bg-blue-900 hover:bg-blue-800 text-white text-xs font-semibold px-4 py-2.5 rounded-xl inline-flex items-center gap-1.5" > <Plus className="w-4 h-4" /> Create Your First Quiz </button> </div> ) : ( <div className="overflow-x-auto"> <table className="w-full text-left text-xs"> <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200"> <tr> <th className="py-3.5 px-4">Course &amp; Quiz Title</th> <th className="py-3.5 px-4">Pool / Exam</th> <th className="py-3.5 px-4">Attempts</th> <th className="py-3.5 px-4">Access, Retakes &amp; Notes</th> <th className="py-3.5 px-4 text-right">Controls</th> </tr> </thead> <tbody className="divide-y divide-slate-100"> {quizzes.map((q) => ( <tr key={q.id} className="hover:bg-slate-50/70 transition"> <td className="py-4 px-4"> <div className="flex items-center gap-2"> {q.course_code && ( <span className="font-mono font-semibold text-blue-900 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded text-[11px]"> {q.course_code} </span> )} <span className="font-bold text-slate-900 text-sm">{q.title}</span> </div> <div className="text-[11px] text-slate-400 mt-1"> Created {new Date(q.created_at).toLocaleDateString()} • Invigilator Passcode:{" "} <span className="font-mono text-slate-600">{q.admin_code}</span> </div> </td>  <td className="py-4 px-4 text-slate-600 tabular-nums"> {q.settings.questionCount} of {q.questions.length} Qs <div className="text-[11px] text-slate-400"> {q.settings.timerMinutes > 0 ? `${q.settings.timerMinutes} mins` : "Untimed"}
                           </div>
                         </td>
 
@@ -484,28 +452,11 @@ export default function AdminCommandCenter() {
                               <RotateCcw className="w-3 h-3" />
                               {q.settings.allowRetakes ? "Retakes: On" : "Retakes: Off"}
                             </button>
-                          </div>
-                        </td>
 
-                        <td className="py-4 px-4">
-                          <div className="flex items-center justify-end gap-2">
                             <button
-                              onClick={() => copyQuizLink(q.id)}
-                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium flex items-center gap-1 transition"
-                            >
-                              {copiedId === q.id ? (
-                                <>
-                                  <Check className="w-3.5 h-3.5 text-emerald-600" /> Copied
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3.5 h-3.5" /> Link
-                                </>
-                              )}
-                            </button>
-
-                            <Link
-                              href={`/admin/${q.id}`}
+                              onClick={() => handleToggleExplanation(q)}
+                              title="Click to allow or hide split-panel explanations during exam"
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-semibold border transition ${ q.settings.allowExplanation ? "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100" : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100" }`} > <Lightbulb className="w-3 h-3" /> {q.settings.allowExplanation ? "Notes: On" : "Notes: Off"} </button> </div> </td>  <td className="py-4 px-4"> <div className="flex items-center justify-end gap-2"> <button onClick={() => copyQuizLink(q.id)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium flex items-center gap-1 transition" > {copiedId === q.id ? ( <> <Check className="w-3.5 h-3.5 text-emerald-600" /> Copied </> ) : ( <> <Copy className="w-3.5 h-3.5" /> Link </> )} </button>  <Link href={`/admin/${q.id}`}
                               className="px-3 py-1.5 rounded-lg bg-blue-900 hover:bg-blue-800 text-white font-semibold flex items-center gap-1.5 transition"
                             >
                               <Radio className="w-3.5 h-3.5" /> Live Monitor
@@ -545,7 +496,7 @@ export default function AdminCommandCenter() {
                     {fileName ? fileName : "Click to upload .json, .xlsx, or .csv"}
                   </span>
                   <span className="text-xs text-slate-500 mt-1">
-                    Supports 500+ questions • Exact answer text or A/B/C/D keys
+                    Last column (Col G / notes) is imported as the answer explanation
                   </span>
                   <input
                     type="file"
@@ -566,7 +517,9 @@ export default function AdminCommandCenter() {
                     <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 px-4 py-3 rounded-xl">
                       <div className="flex items-center gap-2 text-emerald-800 text-xs font-semibold">
                         <CheckCircle2 className="w-4 h-4 shrink-0" />
-                        <span>{questions.length} questions parsed and validated</span>
+                        <span>
+                          {questions.length} questions parsed ({notesCount} with explanation notes)
+                        </span>
                       </div>
                       <button
                         type="button"
@@ -587,6 +540,9 @@ export default function AdminCommandCenter() {
                               {idx + 1}. {q.question}
                             </p>
                             <p className="text-emerald-700 mt-1">Correct: {q.correctAnswer}</p>
+                            {q.explanation && (
+                              <p className="text-slate-500 mt-0.5">Note: {q.explanation}</p>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -644,7 +600,7 @@ export default function AdminCommandCenter() {
                       </button>
                     </div>
                     <div className="flex items-center justify-between text-xs text-slate-500">
-                      <span>Supports exact option string or &quot;A&quot;–&quot;D&quot; in correctAnswer.</span>
+                      <span>Supports &quot;explanation&quot; or &quot;note&quot; key per question.</span>
                       <button
                         type="button"
                         onClick={() => downloadTemplate("json")}
@@ -663,7 +619,7 @@ export default function AdminCommandCenter() {
                             <th className="p-2.5">Col A: Question</th>
                             <th className="p-2.5">Col B–E: Options</th>
                             <th className="p-2.5">Col F: Answer</th>
-                            <th className="p-2.5">Col G: Note</th>
+                            <th className="p-2.5">Col G: Note / Explanation</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -671,13 +627,13 @@ export default function AdminCommandCenter() {
                             <td className="p-2.5">LIFO structure?</td>
                             <td className="p-2.5">Queue | Stack | List | Tree</td>
                             <td className="p-2.5 font-semibold text-emerald-700">Stack</td>
-                            <td className="p-2.5 text-slate-400">Optional</td>
+                            <td className="p-2.5 text-slate-500">Pushes/pops from top</td>
                           </tr>
                           <tr>
                             <td className="p-2.5">Binary search?</td>
                             <td className="p-2.5">O(1) | O(log n) | O(n) | O(n²)</td>
                             <td className="p-2.5 font-semibold text-emerald-700">B</td>
-                            <td className="p-2.5 text-slate-400">Optional</td>
+                            <td className="p-2.5 text-slate-500">Halves space each step</td>
                           </tr>
                         </tbody>
                       </table>
@@ -773,6 +729,11 @@ export default function AdminCommandCenter() {
                     { label: "Detect browser tab switches", state: trackTabSwitches, setter: setTrackTabSwitches },
                     { label: "Show answer key review on submit", state: showReviewAfterSubmit, setter: setShowReviewAfterSubmit },
                     { label: "Allow students to retake quiz", state: allowRetakes, setter: setAllowRetakes },
+                    {
+                      label: "Allow question explanations (Split-panel from Notes)",
+                      state: allowExplanation,
+                      setter: setAllowExplanation,
+                    },
                   ].map((rule, idx) => (
                     <label
                       key={idx}
