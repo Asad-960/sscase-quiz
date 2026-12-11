@@ -86,7 +86,7 @@ export default function StudentDashboardPage() {
             <div className="w-8 h-8 rounded-lg bg-blue-900 text-white flex items-center justify-center">
               <BookOpen className="w-4 h-4" />
             </div>
-            <span className="font-bold text-slate-900 tracking-tight">UniAssess</span>
+            <span className="font-bold text-slate-900 tracking-tight">  Quiz @ Case</span>
           </div>
 
           <div className="flex items-center gap-4">

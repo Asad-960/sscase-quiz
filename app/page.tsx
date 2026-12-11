@@ -141,7 +141,7 @@ export default function AuthLandingPage() {
               <BookOpen className="w-5 h-5" />
             </div>
             <div>
-              <span className="font-bold text-slate-900 tracking-tight text-base">UniAssess</span>
+              <span className="font-bold text-slate-900 tracking-tight text-base">Quiz @ Case</span>
               <span className="hidden sm:inline text-xs text-slate-500 ml-2 pl-2 border-l border-slate-200">
                 University Examination &amp; Quiz System
               </span>
@@ -403,7 +403,7 @@ export default function AuthLandingPage() {
       </div>
 
       <footer className="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500">
-        UniAssess Academic Examination Platform
+        Quiz @ Case - Academic Examination Platform
       </footer>
     </main>
   );

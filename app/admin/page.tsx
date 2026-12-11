@@ -355,7 +355,7 @@ export default function AdminCommandCenter() {
               <BookOpen className="w-4 h-4" />
             </div>
             <div>
-              <span className="font-bold text-slate-900 tracking-tight">UniAssess</span>
+              <span className="font-bold text-slate-900 tracking-tight">Quiz @ Case</span>
               <span className="ml-2 text-[11px] font-semibold uppercase tracking-wider bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded">
                 Admin Console
               </span>
