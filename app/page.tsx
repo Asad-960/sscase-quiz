@@ -292,7 +292,7 @@ export default function AuthLandingPage() {
                           <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
                           <input
                             required
-                            placeholder="e.g. Asad Ullah Afzaal"
+                            placeholder="e.g. Waseem Badami"
                             value={fullName}
                             onChange={(e) => setFullName(e.target.value)}
                             className="w-full bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl pl-10 pr-3.5 py-2.5 text-sm"
