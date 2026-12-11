@@ -1,662 +1,410 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import * as XLSX from "xlsx";
-import { supabase, QuestionItem } from "@/lib/supabase";
-import { verifyCreatorPasscode } from "./actions";
+import { useRouter } from "next/navigation";
+import { supabase } from "@/lib/supabase";
+import { loginAsAdmin, checkAdminSession } from "./actions";
 import {
-  Upload,
-  CheckCircle2,
-  Copy,
-  Check,
-  ExternalLink,
-  Settings2,
-  Lock,
-  FileJson,
-  FileSpreadsheet,
-  Download,
-  Sparkles,
+  GraduationCap,
   ShieldCheck,
-  Eye,
-  ChevronDown,
-  ChevronUp,
+  Mail,
+  Lock,
+  User,
+  Hash,
+  Building2,
+  BookOpen,
+  ArrowRight,
+  KeyRound,
 } from "lucide-react";
 
-const SAMPLE_JSON = [
-  {
-    question: "Which data structure operates on a Last-In, First-Out (LIFO) principle?",
-    options: ["Queue", "Stack", "Linked List", "Hash Table"],
-    correctAnswer: "Stack",
-    explanation: "A Stack pushes and pops elements from the same end (top), enforcing LIFO order.",
-  },
-  {
-    question: "What is the worst-case time complexity of Binary Search?",
-    options: ["O(1)", "O(log n)", "O(n)", "O(n log n)"],
-    correctAnswer: "O(log n)",
-    explanation: "Binary search halves the search space on each comparison.",
-  },
-];
+export default function AuthLandingPage() {
+  const router = useRouter();
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [loginRole, setLoginRole] = useState<"student" | "admin">("student");
 
-export default function CreateQuizStudio() {
-  // Creator Gate State
-  const [unlocked, setUnlocked] = useState(false);
-  const [creatorPass, setCreatorPass] = useState("");
-  const [authError, setAuthError] = useState("");
-  const [verifying, setVerifying] = useState(false);
+  // Student Fields
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [rollNo, setRollNo] = useState("");
+  const [university, setUniversity] = useState("");
 
-  // Origin URL (hydrated safely on client)
-  const [origin, setOrigin] = useState("");
+  // Admin Passcode Field (No email required)
+  const [adminPasscode, setAdminPasscode] = useState("");
+
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState("");
+  const [infoMsg, setInfoMsg] = useState("");
+
   useEffect(() => {
-    setOrigin(window.location.origin);
-    if (sessionStorage.getItem("quiz_studio_unlocked") === "1") {
-      setUnlocked(true);
+    async function redirectIfLoggedIn() {
+      const isAdmin = await checkAdminSession();
+      if (isAdmin) {
+        router.replace("/admin");
+        return;
+      }
+
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (session?.user) {
+        router.replace("/dashboard");
+        return;
+      }
+
+      setCheckingSession(false);
     }
-  }, []);
+    redirectIfLoggedIn();
+  }, [router]);
 
-  // Quiz Builder State
-  const [title, setTitle] = useState("Midterm Assessment — Section A");
-  const [adminCode, setAdminCode] = useState("monitor2026");
-  const [questions, setQuestions] = useState<QuestionItem[]>([]);
-  const [fileName, setFileName] = useState("");
-  const [parseError, setParseError] = useState("");
-  const [showPreview, setShowPreview] = useState(false);
-
-  // Format Guide Tab State
-  const [formatTab, setFormatTab] = useState<"json" | "excel">("json");
-  const [copiedSample, setCopiedSample] = useState(false);
-
-  // Quiz Settings
-  const [questionCount, setQuestionCount] = useState<number>(30);
-  const [shuffleQuestions, setShuffleQuestions] = useState(true);
-  const [shuffleOptions, setShuffleOptions] = useState(true);
-  const [oneAtATime, setOneAtATime] = useState(true);
-  const [timerMinutes, setTimerMinutes] = useState<number>(20);
-  const [showReviewAfterSubmit, setShowReviewAfterSubmit] = useState(true);
-  const [trackTabSwitches, setTrackTabSwitches] = useState(true);
-
-  // Publish State
-  const [publishing, setPublishing] = useState(false);
-  const [createdId, setCreatedId] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
-  const handleUnlock = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setVerifying(true);
-    setAuthError("");
-    const res = await verifyCreatorPasscode(creatorPass);
-    setVerifying(false);
-    if (!res.ok) {
-      setAuthError(res.error || "Access denied.");
-      return;
-    }
-    sessionStorage.setItem("quiz_studio_unlocked", "1");
-    setUnlocked(true);
-  };
+    setErrorMsg("");
+    setInfoMsg("");
+    setLoading(true);
 
-  const normalizeAnswer = (raw: string, options: string[]) => {
-    const trimmed = raw.trim();
-    const letterIndex: Record<string, number> = { A: 0, B: 1, C: 2, D: 3 };
-    const idx = letterIndex[trimmed.toUpperCase()];
-    if (idx !== undefined && options[idx]) return options[idx];
-    return trimmed;
-  };
-
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setFileName(file.name);
-    setParseError("");
-    setCreatedId(null);
-
-    const isJson = file.name.toLowerCase().endsWith(".json");
-
-    if (isJson) {
-      const reader = new FileReader();
-      reader.onload = (evt) => {
-        try {
-          const raw = JSON.parse(String(evt.target?.result || "[]"));
-          const list = Array.isArray(raw) ? raw : raw.questions;
-          if (!Array.isArray(list)) throw new Error("JSON must be an array of question objects.");
-
-          const parsed: QuestionItem[] = [];
-          for (const item of list) {
-            const qText = String(item.question || "").trim();
-            const opts = Array.isArray(item.options)
-              ? item.options.map((o: unknown) => String(o).trim()).filter(Boolean)
-              : [item.optionA, item.optionB, item.optionC, item.optionD]
-                  .map((o) => (o !== undefined ? String(o).trim() : ""))
-                  .filter(Boolean);
-            const rawAns = String(item.correctAnswer ?? item.answer ?? "").trim();
-
-            if (!qText || opts.length < 2 || !rawAns) continue;
-            parsed.push({
-              question: qText,
-              options: opts,
-              correctAnswer: normalizeAnswer(rawAns, opts),
-              explanation: item.explanation ? String(item.explanation).trim() : undefined,
-            });
-          }
-
-          if (parsed.length === 0) throw new Error("No valid questions found in JSON file.");
-          setQuestions(parsed);
-          setQuestionCount(Math.min(30, parsed.length));
-        } catch (err: unknown) {
-          setQuestions([]);
-          setParseError(err instanceof Error ? err.message : "Invalid JSON format.");
+    try {
+      if (mode === "login" && loginRole === "admin") {
+        // Direct Password-Only Admin Sign-In
+        const res = await loginAsAdmin(adminPasscode);
+        if (!res.ok) {
+          throw new Error(res.error || "Invalid Admin / Faculty Passcode.");
         }
-      };
-      reader.readAsText(file);
-    } else {
-      const reader = new FileReader();
-      reader.onload = (evt) => {
-        try {
-          const buffer = evt.target?.result;
-          const workbook = XLSX.read(buffer, { type: "array" });
-          const sheet = workbook.Sheets[workbook.SheetNames[0]];
-          const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1 });
+        router.push("/admin");
+        return;
+      }
 
-          const parsed: QuestionItem[] = [];
-          for (let i = 1; i < rows.length; i++) {
-            const row = rows[i];
-            if (!row || !row[0]) continue;
+      if (mode === "login" && loginRole === "student") {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (error) throw new Error(error.message);
+        router.push("/dashboard");
+        return;
+      }
 
-            const qText = String(row[0]).trim();
-            const opts = [row[1], row[2], row[3], row[4]]
-              .map((cell) => (cell !== undefined && cell !== null ? String(cell).trim() : ""))
-              .filter(Boolean);
-            const rawCorrect = row[5] !== undefined && row[5] !== null ? String(row[5]).trim() : "";
-            const explanation = row[6] !== undefined && row[6] !== null ? String(row[6]).trim() : undefined;
+      // Student Registration Only
+      if (!fullName.trim() || !rollNo.trim() || !university.trim()) {
+        throw new Error("Full Name, Roll Number, and University are all required.");
+      }
 
-            if (opts.length < 2 || !rawCorrect) continue;
-            parsed.push({
-              question: qText,
-              options: opts,
-              correctAnswer: normalizeAnswer(rawCorrect, opts),
-              explanation: explanation || undefined,
-            });
-          }
-
-          if (parsed.length === 0) throw new Error("No valid rows found. Check column order.");
-          setQuestions(parsed);
-          setQuestionCount(Math.min(30, parsed.length));
-        } catch (err: unknown) {
-          setQuestions([]);
-          setParseError(err instanceof Error ? err.message : "Failed to parse spreadsheet.");
-        }
-      };
-      reader.readAsArrayBuffer(file);
-    }
-  };
-
-  const downloadTemplate = (type: "json" | "xlsx") => {
-    if (type === "json") {
-      const blob = new Blob([JSON.stringify(SAMPLE_JSON, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "quiz_template.json";
-      a.click();
-      URL.revokeObjectURL(url);
-    } else {
-      const ws = XLSX.utils.aoa_to_sheet([
-        ["Question", "Option A", "Option B", "Option C", "Option D", "Correct Answer", "Explanation (Optional)"],
-        [
-          "Which data structure operates on a LIFO principle?",
-          "Queue",
-          "Stack",
-          "Linked List",
-          "Hash Table",
-          "Stack",
-          "Stacks push and pop from the top.",
-        ],
-        [
-          "What is the worst-case time complexity of Binary Search?",
-          "O(1)",
-          "O(log n)",
-          "O(n)",
-          "O(n log n)",
-          "B",
-          "Halves the search space on each step.",
-        ],
-      ]);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Questions");
-      XLSX.writeFile(wb, "quiz_template.xlsx");
-    }
-  };
-
-  const handlePublish = async () => {
-    if (questions.length === 0) return;
-    if (!title.trim() || !adminCode.trim()) {
-      setParseError("Quiz Title and Live Monitor Passcode are required.");
-      return;
-    }
-
-    setPublishing(true);
-    const { data, error } = await supabase
-      .from("quizzes")
-      .insert({
-        title: title.trim(),
-        admin_code: adminCode.trim(),
-        questions,
-        settings: {
-          questionCount: Math.min(Math.max(1, questionCount), questions.length),
-          shuffleQuestions,
-          shuffleOptions,
-          oneAtATime,
-          timerMinutes: Math.max(0, timerMinutes),
-          showReviewAfterSubmit,
-          trackTabSwitches,
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          data: {
+            full_name: fullName.trim(),
+            roll_no: rollNo.trim(),
+            university: university.trim(),
+            role: "student",
+          },
         },
-      })
-      .select("id")
-      .single();
+      });
 
-    setPublishing(false);
-    if (error) {
-      setParseError("Database error: " + error.message);
-      return;
+      if (error) throw new Error(error.message);
+
+      if (!data.session) {
+        setInfoMsg(
+          "Student account created! Check your email to confirm (or turn off Confirm Email in Supabase Auth) and sign in."
+        );
+        setMode("login");
+        setLoginRole("student");
+        return;
+      }
+
+      router.push("/dashboard");
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : "Authentication failed.");
+    } finally {
+      setLoading(false);
     }
-    setCreatedId(data.id);
   };
 
-  const copyText = (text: string, key: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 2000);
-  };
-
-  // 1. CREATOR PASSCODE GATE
-  if (!unlocked) {
+  if (checkingSession) {
     return (
-      <main className="min-h-screen bg-zinc-950 text-zinc-100 flex items-center justify-center p-4 relative overflow-hidden">
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-900/25 via-zinc-950 to-zinc-950 pointer-events-none" />
-        <form
-          onSubmit={handleUnlock}
-          className="relative w-full max-w-md bg-zinc-900/80 backdrop-blur-xl border border-zinc-800/90 rounded-2xl p-8 shadow-2xl space-y-6"
-        >
-          <div className="w-12 h-12 rounded-xl bg-indigo-500/10 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
-            <Lock className="w-6 h-6" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Quiz Studio Access</h1>
-            <p className="text-zinc-400 text-sm mt-1">
-              Enter the authorized Creator Passcode to upload question banks and launch live assessments.
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-xs font-medium uppercase tracking-wider text-zinc-400">
-              Creator Passcode
-            </label>
-            <input
-              type="password"
-              required
-              autoFocus
-              placeholder="••••••••••••"
-              value={creatorPass}
-              onChange={(e) => setCreatorPass(e.target.value)}
-              className="w-full bg-zinc-950 border border-zinc-800 focus:border-indigo-500 focus:outline-none rounded-xl px-4 py-3 text-sm transition"
-            />
-            {authError && <p className="text-xs text-rose-400 pt-1">{authError}</p>}
-          </div>
-
-          <button
-            type="submit"
-            disabled={verifying || !creatorPass}
-            className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold py-3 rounded-xl transition shadow-lg shadow-indigo-600/20"
-          >
-            {verifying ? "Verifying..." : "Unlock Studio"}
-          </button>
-        </form>
-      </main>
+      <div className="min-h-screen bg-slate-50 text-slate-500 flex items-center justify-center text-sm">
+        Loading portal...
+      </div>
     );
   }
 
-  const studentUrl = createdId ? `${origin}/quiz/${createdId}` : "";
-  const adminUrl = createdId ? `${origin}/admin/${createdId}` : "";
-
-  // 2. MAIN STUDIO DASHBOARD
   return (
-    <main className="min-h-screen bg-zinc-950 text-zinc-100 py-10 px-4 relative">
-      <div className="absolute inset-x-0 top-0 h-80 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-indigo-900/20 via-zinc-950/0 to-transparent pointer-events-none" />
-
-      <div className="relative max-w-5xl mx-auto space-y-8">
-        {/* Top Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-zinc-800/80 pb-6">
-          <div>
-            <div className="inline-flex items-center gap-2 text-xs font-medium text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-3 py-1 rounded-full mb-2">
-              <Sparkles className="w-3.5 h-3.5" /> Serverless Live Assessment Engine
+    <main className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-between">
+      {/* Top Header */}
+      <header className="bg-white border-b border-slate-200">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-lg bg-blue-900 text-white flex items-center justify-center">
+              <BookOpen className="w-5 h-5" />
             </div>
-            <h1 className="text-3xl font-bold tracking-tight">Live Quiz Studio</h1>
-            <p className="text-zinc-400 text-sm mt-1">
-              Import up to 500+ questions via JSON or Excel/CSV. Quizzes & student logs auto-purge after 5 days.
-            </p>
+            <div>
+              <span className="font-bold text-slate-900 tracking-tight text-base">UniAssess</span>
+              <span className="hidden sm:inline text-xs text-slate-500 ml-2 pl-2 border-l border-slate-200">
+                University Examination &amp; Quiz System
+              </span>
+            </div>
           </div>
-          <div className="flex items-center gap-2 text-xs text-zinc-400 bg-zinc-900/80 border border-zinc-800 px-3.5 py-2 rounded-xl self-start">
-            <ShieldCheck className="w-4 h-4 text-emerald-400" />
-            Creator Verified
+          <span className="text-xs font-medium text-slate-500">Academic Portal</span>
+        </div>
+      </header>
+
+      {/* Main Split Content */}
+      <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-12 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+        {/* Left Editorial Column */}
+        <div className="lg:col-span-6 space-y-6">
+          <div className="inline-flex items-center gap-2 text-xs font-semibold text-blue-900 bg-blue-50 border border-blue-200 px-3 py-1 rounded-md">
+            <GraduationCap className="w-4 h-4" /> Structured University Testing
+          </div>
+
+          <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 leading-tight">
+            Centralized Course Assessments &amp; Live Exam Monitoring
+          </h1>
+
+          <p className="text-slate-600 text-base leading-relaxed">
+            Students register once with their roll number and university details to access all active course quizzes and review graded results. Faculty sign in directly with the authorized department passcode to publish question banks, monitor live rooms, and export Excel reports.
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="font-semibold text-sm text-slate-900">Student Portal</div>
+              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                View all published quizzes, attempt timed single-question exams, and inspect answer keys.
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4">
+              <div className="font-semibold text-sm text-slate-900">Faculty Console</div>
+              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                Upload 500+ MCQs via JSON or Excel, monitor live attempts, and export multi-sheet reports.
+              </p>
+            </div>
           </div>
         </div>
 
-        {/* Two-Column Builder Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Left 7 Cols: Upload & Format Spec */}
-          <div className="lg:col-span-7 space-y-6">
-            <div className="bg-zinc-900/70 backdrop-blur-xl border border-zinc-800/90 rounded-2xl p-6 space-y-5">
-              <div className="flex items-center justify-between">
-                <h2 className="font-semibold text-base">1. Upload Question Bank</h2>
-                <span className="text-xs text-zinc-500">Supports .JSON, .XLSX, .CSV</span>
-              </div>
-
-              <label className="group flex flex-col items-center justify-center border-2 border-dashed border-zinc-800 hover:border-indigo-500/70 bg-zinc-950/60 hover:bg-indigo-950/10 rounded-xl p-8 cursor-pointer transition">
-                <div className="w-12 h-12 rounded-full bg-zinc-900 group-hover:bg-indigo-500/20 border border-zinc-800 group-hover:border-indigo-500/40 flex items-center justify-center mb-3 transition">
-                  <Upload className="w-5 h-5 text-indigo-400" />
-                </div>
-                <span className="font-medium text-sm text-zinc-200">
-                  {fileName ? fileName : "Drop or browse your question file"}
-                </span>
-                <span className="text-xs text-zinc-500 mt-1">
-                  Up to 500+ MCQs • Supports exact text or A/B/C/D answer keys
-                </span>
-                <input
-                  type="file"
-                  accept=".json,.xlsx,.xls,.csv"
-                  onChange={handleFileUpload}
-                  className="hidden"
-                />
-              </label>
-
-              {parseError && (
-                <div className="text-xs text-rose-300 bg-rose-950/40 border border-rose-800/60 px-4 py-3 rounded-xl">
-                  {parseError}
-                </div>
-              )}
-
-              {questions.length > 0 && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between bg-emerald-950/30 border border-emerald-800/50 px-4 py-3 rounded-xl">
-                    <div className="flex items-center gap-2 text-emerald-400 text-sm font-medium">
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      <span>{questions.length} questions validated & ready</span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setShowPreview(!showPreview)}
-                      className="text-xs text-emerald-300 hover:underline flex items-center gap-1"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      {showPreview ? "Hide" : "Preview"}
-                      {showPreview ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                    </button>
-                  </div>
-
-                  {showPreview && (
-                    <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-4 space-y-3 max-h-64 overflow-y-auto text-xs">
-                      {questions.slice(0, 5).map((q, idx) => (
-                        <div key={idx} className="border-b border-zinc-800/80 pb-2.5 last:border-none last:pb-0">
-                          <p className="font-medium text-zinc-200">
-                            {idx + 1}. {q.question}
-                          </p>
-                          <p className="text-emerald-400 mt-1">Answer: {q.correctAnswer}</p>
-                        </div>
-                      ))}
-                      {questions.length > 5 && (
-                        <p className="text-zinc-500 italic">...and {questions.length - 5} more questions</p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Interactive Format Specification Box */}
-            <div className="bg-zinc-900/70 backdrop-blur-xl border border-zinc-800/90 rounded-2xl p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-semibold text-sm text-zinc-200">Required File Structure & Templates</h3>
-                <div className="flex bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setFormatTab("json")}
-                    className={`flex items-center gap-1.5 px-3 py-1 rounded-md transition ${
-                      formatTab === "json" ? "bg-indigo-600 text-white font-medium" : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    <FileJson className="w-3.5 h-3.5" /> JSON Format
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFormatTab("excel")}
-                    className={`flex items-center gap-1.5 px-3 py-1 rounded-md transition ${
-                      formatTab === "excel" ? "bg-indigo-600 text-white font-medium" : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    <FileSpreadsheet className="w-3.5 h-3.5" /> Excel / CSV
-                  </button>
-                </div>
-              </div>
-
-              {formatTab === "json" ? (
-                <div className="space-y-3">
-                  <div className="relative">
-                    <pre className="bg-zinc-950 border border-zinc-800 rounded-xl p-4 text-xs text-zinc-300 overflow-x-auto leading-relaxed">
-                      {JSON.stringify(SAMPLE_JSON, null, 2)}
-                    </pre>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard.writeText(JSON.stringify(SAMPLE_JSON, null, 2));
-                        setCopiedSample(true);
-                        setTimeout(() => setCopiedSample(false), 2000);
-                      }}
-                      className="absolute top-3 right-3 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-1"
-                    >
-                      {copiedSample ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                      {copiedSample ? "Copied" : "Copy"}
-                    </button>
-                  </div>
-                  <div className="flex items-center justify-between text-xs text-zinc-400">
-                    <span>
-                      Tip: <code className="text-indigo-300">explanation</code> is optional;{" "}
-                      <code className="text-indigo-300">correctAnswer</code> accepts exact text or{" "}
-                      <code className="text-indigo-300">&quot;A&quot;-&quot;D&quot;</code>.
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => downloadTemplate("json")}
-                      className="text-indigo-400 hover:text-indigo-300 font-medium flex items-center gap-1 shrink-0 ml-2"
-                    >
-                      <Download className="w-3.5 h-3.5" /> Sample .json
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <div className="overflow-x-auto border border-zinc-800 rounded-xl">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-zinc-950 text-zinc-400 border-b border-zinc-800">
-                        <tr>
-                          <th className="p-2.5">Col A: Question</th>
-                          <th className="p-2.5">Col B–E: Options</th>
-                          <th className="p-2.5">Col F: Answer</th>
-                          <th className="p-2.5">Col G: Note</th>
-                        </tr>
-                      </thead>
-                      <tbody className="bg-zinc-950/40 divide-y divide-zinc-800/60 text-zinc-300">
-                        <tr>
-                          <td className="p-2.5">LIFO structure?</td>
-                          <td className="p-2.5">Queue | Stack | List | Tree</td>
-                          <td className="p-2.5 text-emerald-400">Stack</td>
-                          <td className="p-2.5 text-zinc-500">Optional</td>
-                        </tr>
-                        <tr>
-                          <td className="p-2.5">Binary search complexity?</td>
-                          <td className="p-2.5">O(1) | O(log n) | O(n) | O(n²)</td>
-                          <td className="p-2.5 text-emerald-400">B</td>
-                          <td className="p-2.5 text-zinc-500">Optional</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                  <div className="flex items-center justify-between text-xs text-zinc-400">
-                    <span>Row 1 is treated as headers and skipped automatically.</span>
-                    <button
-                      type="button"
-                      onClick={() => downloadTemplate("xlsx")}
-                      className="text-indigo-400 hover:text-indigo-300 font-medium flex items-center gap-1 shrink-0 ml-2"
-                    >
-                      <Download className="w-3.5 h-3.5" /> Sample .xlsx
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Right 5 Cols: Rules & Launch */}
-          <div className="lg:col-span-5 space-y-6">
-            <div className="bg-zinc-900/70 backdrop-blur-xl border border-zinc-800/90 rounded-2xl p-6 space-y-5">
-              <div className="flex items-center gap-2 font-semibold text-base">
-                <Settings2 className="w-4 h-4 text-indigo-400" />
-                2. Exam Rules & Security
-              </div>
-
-              <div className="space-y-3.5">
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Quiz Title</label>
-                  <input
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    className="w-full bg-zinc-950 border border-zinc-800 focus:border-indigo-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1">Live Monitor Passcode (For Results Page)</label>
-                  <input
-                    value={adminCode}
-                    onChange={(e) => setAdminCode(e.target.value)}
-                    className="w-full bg-zinc-950 border border-zinc-800 focus:border-indigo-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-sm"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1">
-                      Questions / Student
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={questions.length || 500}
-                      value={questionCount}
-                      onChange={(e) => setQuestionCount(Number(e.target.value))}
-                      className="w-full bg-zinc-950 border border-zinc-800 focus:border-indigo-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-sm tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1">Timer (Mins, 0=Off)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={timerMinutes}
-                      onChange={(e) => setTimerMinutes(Number(e.target.value))}
-                      className="w-full bg-zinc-950 border border-zinc-800 focus:border-indigo-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-sm tabular-nums"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2 pt-1">
-                {[
-                  { label: "One question at a time (Focus Mode)", state: oneAtATime, setter: setOneAtATime },
-                  { label: "Randomize question order per student", state: shuffleQuestions, setter: setShuffleQuestions },
-                  { label: "Randomize A/B/C/D option order", state: shuffleOptions, setter: setShuffleOptions },
-                  { label: "Detect tab switches (Live Anti-Cheat)", state: trackTabSwitches, setter: setTrackTabSwitches },
-                  { label: "Show answer key review after submit", state: showReviewAfterSubmit, setter: setShowReviewAfterSubmit },
-                ].map((opt, idx) => (
-                  <label
-                    key={idx}
-                    className="flex items-center justify-between bg-zinc-950/70 border border-zinc-800/80 hover:border-zinc-700 px-3.5 py-2.5 rounded-xl cursor-pointer text-xs transition"
-                  >
-                    <span className="text-zinc-300">{opt.label}</span>
-                    <input
-                      type="checkbox"
-                      checked={opt.state}
-                      onChange={(e) => opt.setter(e.target.checked)}
-                      className="accent-indigo-500 w-4 h-4 rounded"
-                    />
-                  </label>
-                ))}
-              </div>
-
+        {/* Right Auth Card */}
+        <div className="lg:col-span-6 flex justify-center lg:justify-end">
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-xs p-6 sm:p-8 space-y-6">
+            {/* Primary Mode Switcher: Sign In vs Student Registration */}
+            <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl border border-slate-200/80 text-sm">
               <button
                 type="button"
-                onClick={handlePublish}
-                disabled={publishing || questions.length === 0}
-                className="w-full bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-semibold py-3.5 rounded-xl transition shadow-lg shadow-indigo-600/20"
+                onClick={() => {
+                  setMode("login");
+                  setErrorMsg("");
+                }}
+                className={`py-2 rounded-lg font-medium transition ${
+                  mode === "login"
+                    ? "bg-white text-slate-900 shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
               >
-                {publishing ? "Deploying Live Quiz..." : "Launch Live Quiz"}
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("register");
+                  setLoginRole("student");
+                  setErrorMsg("");
+                }}
+                className={`py-2 rounded-lg font-medium transition ${
+                  mode === "register"
+                    ? "bg-white text-slate-900 shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                Student Register
               </button>
             </div>
 
-            {/* Shareable Links Card */}
-            {createdId && (
-              <div className="bg-emerald-950/25 border border-emerald-700/50 rounded-2xl p-5 space-y-4">
-                <div className="flex items-center gap-2 text-emerald-400 font-semibold text-sm">
-                  <CheckCircle2 className="w-4 h-4" /> Quiz Published (Active for 5 Days)
-                </div>
-
-                <div className="space-y-1.5">
-                  <span className="text-[11px] uppercase tracking-wider text-zinc-400">Student Exam Link</span>
-                  <div className="flex gap-2">
-                    <input
-                      readOnly
-                      value={studentUrl}
-                      className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-300"
-                    />
-                    <button
-                      onClick={() => copyText(studentUrl, "student")}
-                      className="px-3 py-2 bg-zinc-800 hover:bg-zinc-700 rounded-xl text-xs flex items-center gap-1"
-                    >
-                      {copiedKey === "student" ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                      {copiedKey === "student" ? "Copied" : "Copy"}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <span className="text-[11px] uppercase tracking-wider text-zinc-400">
-                    Live Monitor Link (Passcode: {adminCode})
-                  </span>
-                  <div className="flex gap-2">
-                    <input
-                      readOnly
-                      value={adminUrl}
-                      className="flex-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3 py-2 text-xs text-zinc-300"
-                    />
-                    <button
-                      onClick={() => copyText(adminUrl, "admin")}
-                      className="px-3 py-2 bg-zinc-800 hover:bg-zinc-700 rounded-xl text-xs flex items-center gap-1"
-                    >
-                      {copiedKey === "admin" ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                      {copiedKey === "admin" ? "Copied" : "Copy"}
-                    </button>
-                    <a
-                      href={adminUrl}
-                      target="_blank"
-                      className="px-3 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-xl text-xs flex items-center gap-1 font-medium"
-                    >
-                      Open <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  </div>
-                </div>
+            {/* Role Toggle Inside Sign-In Only */}
+            {mode === "login" && (
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginRole("student");
+                    setErrorMsg("");
+                  }}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-semibold transition ${
+                    loginRole === "student"
+                      ? "border-blue-900 bg-blue-50/70 text-blue-900"
+                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  <GraduationCap className="w-4 h-4" /> Student
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginRole("admin");
+                    setErrorMsg("");
+                  }}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-semibold transition ${
+                    loginRole === "admin"
+                      ? "border-blue-900 bg-blue-50/70 text-blue-900"
+                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  <ShieldCheck className="w-4 h-4" /> Admin / Faculty
+                </button>
               </div>
             )}
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {mode === "login" && loginRole === "admin" ? (
+                /* PASSWORD-ONLY ADMIN SIGN-IN (NO EMAIL FIELD) */
+                <div className="space-y-3">
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs text-slate-600 leading-relaxed">
+                    <strong className="text-slate-900">Restricted Faculty Access:</strong> Enter the authorized Admin Passcode to manage quizzes and live exam rooms.
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Admin / Faculty Passcode <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                      <input
+                        type="password"
+                        required
+                        autoFocus
+                        placeholder="Enter required passcode"
+                        value={adminPasscode}
+                        onChange={(e) => setAdminPasscode(e.target.value)}
+                        className="w-full bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl pl-10 pr-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* STUDENT SIGN-IN OR STUDENT REGISTRATION */
+                <>
+                  {mode === "register" && (
+                    <>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Full Name <span className="text-rose-600">*</span>
+                        </label>
+                        <div className="relative">
+                          <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                          <input
+                            required
+                            placeholder="e.g. Asad Ullah Afzaal"
+                            value={fullName}
+                            onChange={(e) => setFullName(e.target.value)}
+                            className="w-full bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl pl-10 pr-3.5 py-2.5 text-sm"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          Roll Number / Registration ID <span className="text-rose-600">*</span>
+                        </label>
+                        <div className="relative">
+                          <Hash className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                          <input
+                            required
+                            placeholder="e.g. 231-BSCS-042"
+                            value={rollNo}
+                            onChange={(e) => setRollNo(e.target.value)}
+                            className="w-full bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl pl-10 pr-3.5 py-2.5 text-sm"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1">
+                          University / Institution <span className="text-rose-600">*</span>
+                        </label>
+                        <div className="relative">
+                          <Building2 className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                          <input
+                            required
+                            placeholder="e.g. Sir Syed CASE Institute of Technology"
+                            value={university}
+                            onChange={(e) => setUniversity(e.target.value)}
+                            className="w-full bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl pl-10 pr-3.5 py-2.5 text-sm"
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Student Email Address <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                      <input
+                        type="email"
+                        required
+                        placeholder="student@university.edu.pk"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        className="w-full bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl pl-10 pr-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      Password <span className="text-rose-600">*</span>
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        placeholder="Minimum 6 characters"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="w-full bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl pl-10 pr-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {errorMsg && (
+                <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 px-3.5 py-2.5 rounded-xl">
+                  {errorMsg}
+                </div>
+              )}
+
+              {infoMsg && (
+                <div className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 rounded-xl">
+                  {infoMsg}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full bg-blue-900 hover:bg-blue-800 disabled:opacity-50 text-white font-semibold py-3 rounded-xl text-sm flex items-center justify-center gap-2 transition"
+              >
+                {loading
+                  ? "Verifying..."
+                  : mode === "login" && loginRole === "admin"
+                  ? "Access Admin Console"
+                  : mode === "login"
+                  ? "Sign In to Student Portal"
+                  : "Create Student Account"}
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </form>
           </div>
         </div>
       </div>
+
+      <footer className="border-t border-slate-200 bg-white py-4 text-center text-xs text-slate-500">
+        UniAssess Academic Examination Platform
+      </footer>
     </main>
   );
 }
