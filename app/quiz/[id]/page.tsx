@@ -12,8 +12,8 @@ import {
   submitStudentAttemptAction,
 } from "@/app/actions";
 import { isQuizAvailableNow } from "@/lib/quiz-engine";
+import { CanvasQuestionText, SecureExamShield } from "@/components/SecureExamShield";
 import {
-  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   BookOpen,
@@ -51,8 +51,8 @@ function StudentExamPortalInner() {
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const [tabSwitches, setTabSwitches] = useState(0);
-  const [tabWarning, setTabWarning] = useState(false);
   const [startError, setStartError] = useState("");
+  const [submitError, setSubmitError] = useState("");
   const [starting, setStarting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [showUnansweredConfirm, setShowUnansweredConfirm] = useState(false);
@@ -136,14 +136,26 @@ function StudentExamPortalInner() {
     [attemptId, accessToken]
   );
 
-  const handleSelectOption = (qDisplayIdx: number, optText: string) => {
-    setAnswers((prev) => {
-      const updated = { ...prev, [qDisplayIdx]: optText };
-      answersRef.current = updated;
-      scheduleAutosave(updated, currentIndexRef.current, tabSwitchesRef.current);
-      return updated;
-    });
-  };
+  // Silent background integrity counter (never shown to student during the exam)
+  const handleSilentViolation = useCallback(() => {
+    if (!attemptId || finished || !quiz?.settings.trackTabSwitches) return;
+    const nextCount = tabSwitchesRef.current + 1;
+    tabSwitchesRef.current = nextCount;
+    setTabSwitches(nextCount);
+    scheduleAutosave(answersRef.current, currentIndexRef.current, nextCount);
+  }, [attemptId, finished, quiz?.settings.trackTabSwitches, scheduleAutosave]);
+
+  const handleSelectOption = useCallback(
+    (qDisplayIdx: number, optText: string) => {
+      setAnswers((prev) => {
+        const updated = { ...prev, [qDisplayIdx]: optText };
+        answersRef.current = updated;
+        scheduleAutosave(updated, currentIndexRef.current, tabSwitchesRef.current);
+        return updated;
+      });
+    },
+    [scheduleAutosave]
+  );
 
   const handleResetForRetake = () => {
     submittedRef.current = false;
@@ -153,13 +165,13 @@ function StudentExamPortalInner() {
     setCurrentIndex(0);
     setSecondsLeft(null);
     setTabSwitches(0);
-    setTabWarning(false);
     setExplanationOpen({});
     setExplanationCache({});
     setLoadingExplanation({});
     setAttemptId(null);
     setResumableMeta(null);
     setStartError("");
+    setSubmitError("");
     setFinished(false);
   };
 
@@ -196,6 +208,7 @@ function StudentExamPortalInner() {
     if (!quiz || !accessToken || starting) return;
     setStarting(true);
     setStartError("");
+    setSubmitError("");
     submittedRef.current = false;
 
     const res = await startOrResumeAttemptAction(accessToken, quiz.id);
@@ -204,6 +217,15 @@ function StudentExamPortalInner() {
     if (!res.ok || !res.attemptId || !res.questions) {
       setStartError(res.error || "Unable to start assessment session.");
       return;
+    }
+
+    const useFullscreenBlur = quiz.settings.fullscreenBlurShield !== false;
+    if (useFullscreenBlur) {
+      try {
+        await document.documentElement.requestFullscreen();
+      } catch {
+        // Proceed smoothly if browser restricts fullscreen
+      }
     }
 
     const restored = res.restoredAnswers || {};
@@ -229,6 +251,7 @@ function StudentExamPortalInner() {
     if (submittedRef.current || !attemptId || !accessToken) return;
     submittedRef.current = true;
     setShowUnansweredConfirm(false);
+    setSubmitError("");
     setSubmitting(true);
 
     if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
@@ -242,13 +265,16 @@ function StudentExamPortalInner() {
     setSubmitting(false);
 
     if (res.ok) {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
       setFinalScore(res.score ?? 0);
       setTotalAnsweredQuestions(res.totalQ ?? activeQuestions.length);
       setGradedList(res.gradedList ?? []);
       setFinished(true);
     } else {
       submittedRef.current = false;
-      alert("Submission error: " + (res.error || "Please try again."));
+      setSubmitError(res.error || "Submission failed. Please check your connection and try again.");
     }
   }, [attemptId, accessToken, activeQuestions.length]);
 
@@ -267,26 +293,11 @@ function StudentExamPortalInner() {
       executeFinalSubmit();
       return;
     }
-    const timer = setInterval(() => setSecondsLeft((s) => (s !== null ? s - 1 : null)), 1000);
+    const timer = setInterval(() => {
+      setSecondsLeft((s) => (s !== null ? Math.max(0, s - 1) : null));
+    }, 1000);
     return () => clearInterval(timer);
   }, [secondsLeft, finished, attemptId, executeFinalSubmit]);
-
-  useEffect(() => {
-    if (!attemptId || finished || !quiz?.settings.trackTabSwitches) return;
-
-    const handleVisibility = () => {
-      if (document.hidden) {
-        const nextCount = tabSwitchesRef.current + 1;
-        tabSwitchesRef.current = nextCount;
-        setTabSwitches(nextCount);
-        setTabWarning(true);
-        scheduleAutosave(answersRef.current, currentIndexRef.current, nextCount);
-      }
-    };
-
-    document.addEventListener("visibilitychange", handleVisibility);
-    return () => document.removeEventListener("visibilitychange", handleVisibility);
-  }, [attemptId, finished, quiz?.settings.trackTabSwitches, scheduleAutosave]);
 
   const goToQuestionIndex = useCallback(
     (nextIdx: number) => {
@@ -313,8 +324,22 @@ function StudentExamPortalInner() {
     if (!currentQ) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const key = e.key.toUpperCase();
-      const map: Record<string, number> = { "1": 0, A: 0, "2": 1, B: 1, "3": 2, C: 2, "4": 3, D: 3 };
+      const map: Record<string, number> = {
+        "1": 0,
+        A: 0,
+        "2": 1,
+        B: 1,
+        "3": 2,
+        C: 2,
+        "4": 3,
+        D: 3,
+        "5": 4,
+        E: 4,
+        "6": 5,
+        F: 5,
+      };
       if (map[key] !== undefined && currentQ.options[map[key]]) {
         handleSelectOption(currentIndex, currentQ.options[map[key]]);
       } else if (e.key === "Enter" && answersRef.current[currentIndex]) {
@@ -325,7 +350,15 @@ function StudentExamPortalInner() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [attemptId, finished, quiz?.settings.oneAtATime, activeQuestions, currentIndex, handleNext]);
+  }, [
+    attemptId,
+    finished,
+    quiz?.settings.oneAtATime,
+    activeQuestions,
+    currentIndex,
+    handleSelectOption,
+    handleNext,
+  ]);
 
   const subjectBackHref = quiz?.subject_id ? `/dashboard/subjects/${quiz.subject_id}` : "/dashboard";
 
@@ -372,7 +405,7 @@ function StudentExamPortalInner() {
               </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-4">
+            <div className="grid grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-4">
               <div>
                 <div className="text-xs text-slate-500">Score</div>
                 <div className="text-2xl font-bold text-blue-950 tabular-nums">
@@ -382,16 +415,6 @@ function StudentExamPortalInner() {
               <div>
                 <div className="text-xs text-slate-500">Percentage</div>
                 <div className="text-2xl font-bold text-emerald-700 tabular-nums">{pct}%</div>
-              </div>
-              <div>
-                <div className="text-xs text-slate-500">Tab Alerts</div>
-                <div
-                  className={`text-2xl font-bold tabular-nums ${
-                    tabSwitches > 0 ? "text-amber-600" : "text-slate-700"
-                  }`}
-                >
-                  {tabSwitches}
-                </div>
               </div>
             </div>
 
@@ -552,6 +575,7 @@ function StudentExamPortalInner() {
     );
   }
 
+  const useFullscreenBlur = quiz.settings.fullscreenBlurShield !== false;
   const explanationsAllowed = Boolean(quiz.settings.allowExplanation);
   const answeredCount = activeQuestions.filter((_, idx) => Boolean(answers[idx])).length;
   const unansweredCount = activeQuestions.length - answeredCount;
@@ -559,104 +583,366 @@ function StudentExamPortalInner() {
   // 3. ALL-AT-ONCE MODE
   if (!quiz.settings.oneAtATime) {
     return (
-      <main className="min-h-screen bg-slate-50 text-slate-900 py-8 px-4">
-        <div className="max-w-4xl mx-auto space-y-6">
-          <div className="sticky top-0 bg-white/95 backdrop-blur px-4 py-3.5 border border-slate-200 rounded-xl flex justify-between items-center z-10">
-            <div>
-              <h1 className="font-bold text-sm text-slate-900">{quiz.title}</h1>
-              <p className="text-xs text-slate-500">
-                {profile.full_name} ({profile.roll_no}) • Answered {answeredCount}/
-                {activeQuestions.length}
-              </p>
+      <SecureExamShield
+        active={true}
+        studentName={profile.full_name}
+        rollNo={profile.roll_no}
+        requireFullscreen={useFullscreenBlur}
+        enableBlurShield={useFullscreenBlur}
+        onSilentViolation={handleSilentViolation}
+      >
+        <main className="min-h-screen bg-slate-50 text-slate-900 py-8 px-4 select-none">
+          <div className="max-w-4xl mx-auto space-y-6">
+            <div className="sticky top-0 bg-white/95 backdrop-blur px-4 py-3.5 border border-slate-200 rounded-xl flex justify-between items-center z-10">
+              <div>
+                <h1 className="font-bold text-sm text-slate-900">{quiz.title}</h1>
+                <p className="text-xs text-slate-500">
+                  {profile.full_name} ({profile.roll_no}) • Answered {answeredCount}/
+                  {activeQuestions.length}
+                </p>
+              </div>
+              {secondsLeft !== null && (
+                <span className="flex items-center gap-1.5 text-amber-700 font-mono font-semibold text-sm tabular-nums">
+                  <Clock className="w-4 h-4" /> {formatTime(secondsLeft)}
+                </span>
+              )}
             </div>
-            {secondsLeft !== null && (
-              <span className="flex items-center gap-1.5 text-amber-700 font-mono font-semibold text-sm tabular-nums">
-                <Clock className="w-4 h-4" /> {formatTime(secondsLeft)}
-              </span>
+
+            {submitError && (
+              <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 px-4 py-3 rounded-xl">
+                {submitError}
+              </div>
             )}
-          </div>
 
-          {activeQuestions.map((q, idx) => {
-            const isExpOpen = Boolean(explanationOpen[idx]);
-            const canShowExp = explanationsAllowed && q.hasExplanation;
+            {activeQuestions.map((q, idx) => {
+              const isExpOpen = Boolean(explanationOpen[idx]);
+              const canShowExp = explanationsAllowed && q.hasExplanation;
 
-            return (
-              <div
-                key={idx}
-                className={`grid grid-cols-1 ${
-                  isExpOpen ? "lg:grid-cols-12" : ""
-                } gap-4 bg-white border border-slate-200 rounded-2xl p-5`}
-              >
-                <div className={`${isExpOpen ? "lg:col-span-7" : ""} space-y-3`}>
-                  <div className="flex items-start justify-between gap-3">
-                    <p className="font-semibold text-sm text-slate-900">
-                      {idx + 1}. {q.question}
-                    </p>
-                    {canShowExp && (
-                      <button
-                        type="button"
-                        onClick={() => handleToggleQuestionExplanation(idx, q.qIndex)}
-                        className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition ${
-                          isExpOpen
-                            ? "bg-amber-100 border-amber-300 text-amber-900"
-                            : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-amber-50 hover:border-amber-200"
-                        }`}
-                      >
-                        <Lightbulb className="w-3.5 h-3.5 text-amber-600" />
-                        {isExpOpen ? "Hide Note" : "Explanation"}
-                      </button>
-                    )}
+              return (
+                <div
+                  key={idx}
+                  className={`grid grid-cols-1 ${
+                    isExpOpen ? "lg:grid-cols-12" : ""
+                  } gap-4 bg-white border border-slate-200 rounded-2xl p-5`}
+                >
+                  <div className={`${isExpOpen ? "lg:col-span-7" : ""} space-y-3`}>
+                    <div className="flex items-start justify-between gap-3">
+                      <CanvasQuestionText text={`${idx + 1}. ${q.question}`} fontSize={15} />
+                      {canShowExp && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleQuestionExplanation(idx, q.qIndex)}
+                          className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition ${
+                            isExpOpen
+                              ? "bg-amber-100 border-amber-300 text-amber-900"
+                              : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-amber-50 hover:border-amber-200"
+                          }`}
+                        >
+                          <Lightbulb className="w-3.5 h-3.5 text-amber-600" />
+                          {isExpOpen ? "Hide Note" : "Explanation"}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-2">
+                      {q.options.map((opt, oIdx) => (
+                        <button
+                          key={oIdx}
+                          type="button"
+                          onClick={() => handleSelectOption(idx, opt)}
+                          className={`w-full text-left px-4 py-2.5 rounded-xl border text-sm transition select-none ${
+                            answers[idx] === opt
+                              ? "bg-blue-50 border-blue-950 text-blue-950 font-medium"
+                              : "bg-white border-slate-200 hover:border-slate-300 text-slate-700"
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
-                  <div className="space-y-2">
-                    {q.options.map((opt, oIdx) => (
+                  {isExpOpen && (
+                    <div className="lg:col-span-5 bg-amber-50/70 border border-amber-200 rounded-xl p-4 space-y-2">
+                      <div className="flex items-center justify-between text-xs font-bold text-amber-900">
+                        <span className="flex items-center gap-1.5">
+                          <BookOpen className="w-3.5 h-3.5" /> Instructor Explanation
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setExplanationOpen((prev) => ({ ...prev, [idx]: false }))}
+                          className="text-amber-700 hover:text-amber-950"
+                        >
+                          <PanelRightClose className="w-4 h-4" />
+                        </button>
+                      </div>
+                      <p className="text-xs text-slate-800 leading-relaxed whitespace-pre-line">
+                        {loadingExplanation[q.qIndex]
+                          ? "Loading explanation..."
+                          : explanationCache[q.qIndex]}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            <button
+              onClick={requestSubmitWithCheck}
+              disabled={submitting}
+              className="w-full bg-blue-950 hover:bg-blue-900 disabled:opacity-40 text-white font-semibold py-3.5 rounded-xl text-sm"
+            >
+              {submitting ? "Grading Assessment..." : "Submit Assessment"}
+            </button>
+          </div>
+
+          {showUnansweredConfirm && (
+            <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-2xs flex items-center justify-center p-4 z-50">
+              <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-lg">
+                <h3 className="font-bold text-base text-slate-900">Submit Assessment?</h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  You still have <strong>{unansweredCount}</strong> unanswered question
+                  {unansweredCount === 1 ? "" : "s"}. Do you want to review them or submit now?
+                </p>
+                <div className="flex justify-end gap-2">
+                  <button
+                    onClick={() => setShowUnansweredConfirm(false)}
+                    className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
+                  >
+                    Review Questions
+                  </button>
+                  <button
+                    onClick={executeFinalSubmit}
+                    className="px-4 py-2 rounded-xl bg-blue-950 text-white text-xs font-semibold"
+                  >
+                    Submit Anyway
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+      </SecureExamShield>
+    );
+  }
+
+  // 4. ONE QUESTION AT A TIME FOCUS PLAYER
+  const currentQ = activeQuestions[currentIndex];
+  const progressPct = ((currentIndex + 1) / activeQuestions.length) * 100;
+  const canShowCurrentExplanation = explanationsAllowed && currentQ.hasExplanation;
+  const isSplitOpen = canShowCurrentExplanation && Boolean(explanationOpen[currentIndex]);
+
+  return (
+    <SecureExamShield
+      active={true}
+      studentName={profile.full_name}
+      rollNo={profile.roll_no}
+      requireFullscreen={useFullscreenBlur}
+      enableBlurShield={useFullscreenBlur}
+      onSilentViolation={handleSilentViolation}
+    >
+      <main className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-center items-center p-4 select-none">
+        <div
+          className={`w-full transition-all duration-300 space-y-4 ${
+            isSplitOpen ? "max-w-5xl" : "max-w-2xl"
+          }`}
+        >
+          {submitError && (
+            <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 px-4 py-3 rounded-xl">
+              {submitError}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <div>
+              <span className="text-slate-900 font-semibold">{profile.full_name}</span> •{" "}
+              <span className="font-mono">{profile.roll_no}</span>
+            </div>
+            <div className="flex items-center gap-4">
+              <span className="tabular-nums">
+                Question <strong className="text-slate-900">{currentIndex + 1}</strong> of{" "}
+                {activeQuestions.length}
+              </span>
+              {secondsLeft !== null && (
+                <span
+                  className={`flex items-center gap-1.5 font-mono font-semibold tabular-nums px-2.5 py-1 rounded-lg bg-white border ${
+                    secondsLeft < 60
+                      ? "text-rose-700 border-rose-300"
+                      : "text-amber-700 border-slate-200"
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" /> {formatTime(secondsLeft)}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Question Navigator Pills */}
+          <div className="flex flex-wrap items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-2.5">
+            {activeQuestions.map((_, idx) => {
+              const isAnswered = Boolean(answers[idx]);
+              const isCurrent = idx === currentIndex;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => goToQuestionIndex(idx)}
+                  className={`w-7 h-7 rounded-lg text-[11px] font-bold tabular-nums transition border ${
+                    isCurrent
+                      ? "bg-blue-950 text-white border-blue-950"
+                      : isAnswered
+                      ? "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
+                      : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  {idx + 1}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-blue-950 transition-all duration-300"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+
+          {/* Split-Screen Container */}
+          <div
+            className={`grid grid-cols-1 ${
+              isSplitOpen ? "lg:grid-cols-12" : ""
+            } gap-5 items-stretch`}
+          >
+            {/* Left / Primary Question Pane */}
+            <div
+              className={`${
+                isSplitOpen ? "lg:col-span-7" : ""
+              } bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 shadow-xs flex flex-col justify-between`}
+            >
+              <div className="space-y-5">
+                <div className="flex items-start justify-between gap-3">
+                  <CanvasQuestionText text={currentQ.question} fontSize={18} />
+
+                  {canShowCurrentExplanation && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleToggleQuestionExplanation(currentIndex, currentQ.qIndex)
+                      }
+                      className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
+                        isSplitOpen
+                          ? "bg-amber-100 border-amber-300 text-amber-950"
+                          : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-amber-50 hover:border-amber-300 hover:text-amber-900"
+                      }`}
+                    >
+                      <Lightbulb className="w-3.5 h-3.5 text-amber-600" />
+                      {isSplitOpen ? "Hide Explanation" : "Show Explanation"}
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-2.5">
+                  {currentQ.options.map((opt, idx) => {
+                    const selected = answers[currentIndex] === opt;
+                    const letter = String.fromCharCode(65 + idx);
+                    return (
                       <button
-                        key={oIdx}
-                        onClick={() => handleSelectOption(idx, opt)}
-                        className={`w-full text-left px-4 py-2.5 rounded-xl border text-sm transition ${
-                          answers[idx] === opt
-                            ? "bg-blue-50 border-blue-950 text-blue-950 font-medium"
+                        key={idx}
+                        type="button"
+                        onClick={() => handleSelectOption(currentIndex, opt)}
+                        className={`w-full text-left px-4 py-3.5 rounded-xl border text-sm transition flex items-center gap-3.5 select-none ${
+                          selected
+                            ? "bg-blue-50/80 border-blue-950 text-blue-950 font-semibold"
                             : "bg-white border-slate-200 hover:border-slate-300 text-slate-700"
                         }`}
                       >
-                        {opt}
+                        <span
+                          className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold border shrink-0 transition ${
+                            selected
+                              ? "bg-blue-950 border-blue-950 text-white"
+                              : "bg-slate-50 border-slate-200 text-slate-600"
+                          }`}
+                        >
+                          {letter}
+                        </span>
+                        <span className="leading-snug">{opt}</span>
                       </button>
-                    ))}
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-2">
+                {currentIndex > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => goToQuestionIndex(currentIndex - 1)}
+                    className="px-4 py-3 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" /> Previous
+                  </button>
+                ) : (
+                  <span className="hidden sm:inline text-[11px] text-slate-400">
+                    Press{" "}
+                    <kbd className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 rounded text-slate-600">
+                      A–D
+                    </kbd>{" "}
+                    to select
+                  </span>
+                )}
+
+                <button
+                  onClick={handleNext}
+                  disabled={submitting}
+                  className="ml-auto bg-blue-950 hover:bg-blue-900 disabled:opacity-40 text-white font-semibold px-6 py-3 rounded-xl text-sm flex items-center justify-center gap-2 transition"
+                >
+                  {submitting
+                    ? "Submitting..."
+                    : currentIndex + 1 === activeQuestions.length
+                    ? "Submit Assessment"
+                    : "Next Question"}
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Right Split-Screen Pane: Instructor Explanation (Hidden until clicked) */}
+            {isSplitOpen && (
+              <aside className="lg:col-span-5 bg-white border-2 border-amber-200 rounded-2xl p-6 shadow-xs flex flex-col justify-between space-y-4">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between border-b border-amber-100 pb-3">
+                    <div className="flex items-center gap-2 text-amber-900 font-bold text-sm">
+                      <div className="w-7 h-7 rounded-lg bg-amber-100 flex items-center justify-center">
+                        <BookOpen className="w-4 h-4 text-amber-800" />
+                      </div>
+                      <span>Answer Explanation</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExplanationOpen((prev) => ({ ...prev, [currentIndex]: false }))
+                      }
+                      title="Close Split Panel"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+                    >
+                      <PanelRightClose className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="bg-amber-50/60 border border-amber-200/70 rounded-xl p-4 text-sm text-slate-800 leading-relaxed whitespace-pre-line">
+                    {loadingExplanation[currentQ.qIndex]
+                      ? "Loading instructor note..."
+                      : explanationCache[currentQ.qIndex]}
                   </div>
                 </div>
 
-                {isExpOpen && (
-                  <div className="lg:col-span-5 bg-amber-50/70 border border-amber-200 rounded-xl p-4 space-y-2">
-                    <div className="flex items-center justify-between text-xs font-bold text-amber-900">
-                      <span className="flex items-center gap-1.5">
-                        <BookOpen className="w-3.5 h-3.5" /> Instructor Explanation
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setExplanationOpen((prev) => ({ ...prev, [idx]: false }))}
-                        className="text-amber-700 hover:text-amber-950"
-                      >
-                        <PanelRightClose className="w-4 h-4" />
-                      </button>
-                    </div>
-                    <p className="text-xs text-slate-800 leading-relaxed whitespace-pre-line">
-                      {loadingExplanation[q.qIndex]
-                        ? "Loading explanation..."
-                        : explanationCache[q.qIndex]}
-                    </p>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-
-          <button
-            onClick={requestSubmitWithCheck}
-            disabled={submitting}
-            className="w-full bg-blue-950 hover:bg-blue-900 disabled:opacity-40 text-white font-semibold py-3.5 rounded-xl text-sm"
-          >
-            {submitting ? "Grading Assessment..." : "Submit Assessment"}
-          </button>
+                <p className="text-[11px] text-slate-400">
+                  Instructor note from question bank • Automatically hides on next question
+                </p>
+              </aside>
+            )}
+          </div>
         </div>
 
         {/* Unanswered Confirmation Modal */}
@@ -665,15 +951,20 @@ function StudentExamPortalInner() {
             <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-lg">
               <h3 className="font-bold text-base text-slate-900">Submit Assessment?</h3>
               <p className="text-xs text-slate-600 leading-relaxed">
-                You still have <strong>{unansweredCount}</strong> unanswered question
-                {unansweredCount === 1 ? "" : "s"}. Do you want to review them or submit now?
+                You have <strong>{unansweredCount}</strong> unanswered question
+                {unansweredCount === 1 ? "" : "s"}. Jump to the first unanswered question or submit
+                anyway?
               </p>
               <div className="flex justify-end gap-2">
                 <button
-                  onClick={() => setShowUnansweredConfirm(false)}
+                  onClick={() => {
+                    setShowUnansweredConfirm(false);
+                    const firstMissing = activeQuestions.findIndex((_, idx) => !answers[idx]);
+                    if (firstMissing >= 0) goToQuestionIndex(firstMissing);
+                  }}
                   className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
                 >
-                  Review Questions
+                  Go to Unanswered
                 </button>
                 <button
                   onClick={executeFinalSubmit}
@@ -686,257 +977,7 @@ function StudentExamPortalInner() {
           </div>
         )}
       </main>
-    );
-  }
-
-  // 4. ONE QUESTION AT A TIME FOCUS PLAYER (WITH NAVIGATOR PILLS & SPLIT-SCREEN EXPLANATION)
-  const currentQ = activeQuestions[currentIndex];
-  const progressPct = ((currentIndex + 1) / activeQuestions.length) * 100;
-  const canShowCurrentExplanation = explanationsAllowed && currentQ.hasExplanation;
-  const isSplitOpen = canShowCurrentExplanation && Boolean(explanationOpen[currentIndex]);
-
-  return (
-    <main className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-center items-center p-4">
-      <div
-        className={`w-full transition-all duration-300 space-y-4 ${
-          isSplitOpen ? "max-w-5xl" : "max-w-2xl"
-        }`}
-      >
-        {tabWarning && (
-          <div className="flex items-center justify-between bg-amber-50 border border-amber-300 text-amber-900 text-xs px-4 py-2.5 rounded-xl">
-            <span className="flex items-center gap-2 font-medium">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-              Tab switch logged ({tabSwitches}). Your instructor sees this on the live monitor.
-            </span>
-            <button onClick={() => setTabWarning(false)} className="underline ml-3 font-semibold">
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        <div className="flex items-center justify-between text-xs text-slate-500">
-          <div>
-            <span className="text-slate-900 font-semibold">{profile.full_name}</span> •{" "}
-            <span className="font-mono">{profile.roll_no}</span>
-          </div>
-          <div className="flex items-center gap-4">
-            <span className="tabular-nums">
-              Question <strong className="text-slate-900">{currentIndex + 1}</strong> of{" "}
-              {activeQuestions.length}
-            </span>
-            {secondsLeft !== null && (
-              <span
-                className={`flex items-center gap-1.5 font-mono font-semibold tabular-nums px-2.5 py-1 rounded-lg bg-white border ${
-                  secondsLeft < 60
-                    ? "text-rose-700 border-rose-300"
-                    : "text-amber-700 border-slate-200"
-                }`}
-              >
-                <Clock className="w-3.5 h-3.5" /> {formatTime(secondsLeft)}
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Question Navigator Pills */}
-        <div className="flex flex-wrap items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-2.5">
-          {activeQuestions.map((_, idx) => {
-            const isAnswered = Boolean(answers[idx]);
-            const isCurrent = idx === currentIndex;
-            return (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => goToQuestionIndex(idx)}
-                className={`w-7 h-7 rounded-lg text-[11px] font-bold tabular-nums transition border ${
-                  isCurrent
-                    ? "bg-blue-950 text-white border-blue-950"
-                    : isAnswered
-                    ? "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
-                    : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
-                }`}
-              >
-                {idx + 1}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-          <div
-            className="h-full bg-blue-950 transition-all duration-300"
-            style={{ width: `${progressPct}%` }}
-          />
-        </div>
-
-        {/* Split-Screen Container */}
-        <div
-          className={`grid grid-cols-1 ${
-            isSplitOpen ? "lg:grid-cols-12" : ""
-          } gap-5 items-stretch`}
-        >
-          {/* Left / Primary Question Pane */}
-          <div
-            className={`${
-              isSplitOpen ? "lg:col-span-7" : ""
-            } bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 shadow-xs flex flex-col justify-between`}
-          >
-            <div className="space-y-5">
-              <div className="flex items-start justify-between gap-3">
-                <h2 className="text-lg sm:text-xl font-bold leading-relaxed text-slate-900">
-                  {currentQ.question}
-                </h2>
-
-                {canShowCurrentExplanation && (
-                  <button
-                    type="button"
-                    onClick={() => handleToggleQuestionExplanation(currentIndex, currentQ.qIndex)}
-                    className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
-                      isSplitOpen
-                        ? "bg-amber-100 border-amber-300 text-amber-950"
-                        : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-amber-50 hover:border-amber-300 hover:text-amber-900"
-                    }`}
-                  >
-                    <Lightbulb className="w-3.5 h-3.5 text-amber-600" />
-                    {isSplitOpen ? "Hide Explanation" : "Show Explanation"}
-                  </button>
-                )}
-              </div>
-
-              <div className="space-y-2.5">
-                {currentQ.options.map((opt, idx) => {
-                  const selected = answers[currentIndex] === opt;
-                  const letter = String.fromCharCode(65 + idx);
-                  return (
-                    <button
-                      key={idx}
-                      onClick={() => handleSelectOption(currentIndex, opt)}
-                      className={`w-full text-left px-4 py-3.5 rounded-xl border text-sm transition flex items-center gap-3.5 ${
-                        selected
-                          ? "bg-blue-50/80 border-blue-950 text-blue-950 font-semibold"
-                          : "bg-white border-slate-200 hover:border-slate-300 text-slate-700"
-                      }`}
-                    >
-                      <span
-                        className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold border shrink-0 transition ${
-                          selected
-                            ? "bg-blue-950 border-blue-950 text-white"
-                            : "bg-slate-50 border-slate-200 text-slate-600"
-                        }`}
-                      >
-                        {letter}
-                      </span>
-                      <span className="leading-snug">{opt}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between gap-3 pt-2">
-              {currentIndex > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => goToQuestionIndex(currentIndex - 1)}
-                  className="px-4 py-3 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1.5"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" /> Previous
-                </button>
-              ) : (
-                <span className="hidden sm:inline text-[11px] text-slate-400">
-                  Press{" "}
-                  <kbd className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 rounded text-slate-600">
-                    A–D
-                  </kbd>{" "}
-                  to select
-                </span>
-              )}
-
-              <button
-                onClick={handleNext}
-                disabled={submitting}
-                className="ml-auto bg-blue-950 hover:bg-blue-900 disabled:opacity-40 text-white font-semibold px-6 py-3 rounded-xl text-sm flex items-center justify-center gap-2 transition"
-              >
-                {submitting
-                  ? "Submitting..."
-                  : currentIndex + 1 === activeQuestions.length
-                  ? "Submit Assessment"
-                  : "Next Question"}
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Right Split-Screen Pane: Instructor Explanation (Hidden until clicked) */}
-          {isSplitOpen && (
-            <aside className="lg:col-span-5 bg-white border-2 border-amber-200 rounded-2xl p-6 shadow-xs flex flex-col justify-between space-y-4">
-              <div className="space-y-3">
-                <div className="flex items-center justify-between border-b border-amber-100 pb-3">
-                  <div className="flex items-center gap-2 text-amber-900 font-bold text-sm">
-                    <div className="w-7 h-7 rounded-lg bg-amber-100 flex items-center justify-center">
-                      <BookOpen className="w-4 h-4 text-amber-800" />
-                    </div>
-                    <span>Answer Explanation</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExplanationOpen((prev) => ({ ...prev, [currentIndex]: false }))
-                    }
-                    title="Close Split Panel"
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
-                  >
-                    <PanelRightClose className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div className="bg-amber-50/60 border border-amber-200/70 rounded-xl p-4 text-sm text-slate-800 leading-relaxed whitespace-pre-line">
-                  {loadingExplanation[currentQ.qIndex]
-                    ? "Loading instructor note..."
-                    : explanationCache[currentQ.qIndex]}
-                </div>
-              </div>
-
-              <p className="text-[11px] text-slate-400">
-                Instructor note from question bank • Automatically hides on next question
-              </p>
-            </aside>
-          )}
-        </div>
-      </div>
-
-      {/* Unanswered Confirmation Modal */}
-      {showUnansweredConfirm && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-2xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-lg">
-            <h3 className="font-bold text-base text-slate-900">Submit Assessment?</h3>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              You have <strong>{unansweredCount}</strong> unanswered question
-              {unansweredCount === 1 ? "" : "s"}. Jump to the first unanswered question or submit
-              anyway?
-            </p>
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => {
-                  setShowUnansweredConfirm(false);
-                  const firstMissing = activeQuestions.findIndex((_, idx) => !answers[idx]);
-                  if (firstMissing >= 0) goToQuestionIndex(firstMissing);
-                }}
-                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
-              >
-                Go to Unanswered
-              </button>
-              <button
-                onClick={executeFinalSubmit}
-                className="px-4 py-2 rounded-xl bg-blue-950 text-white text-xs font-semibold"
-              >
-                Submit Anyway
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </main>
+    </SecureExamShield>
   );
 }
 

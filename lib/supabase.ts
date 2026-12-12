@@ -62,6 +62,7 @@ export type QuizSettings = {
   allowRetakes: boolean;
   allowExplanation?: boolean;
   allowResume?: boolean;
+  fullscreenBlurShield?: boolean;
 };
 
 export type QuizRecord = {

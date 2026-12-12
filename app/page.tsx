@@ -21,10 +21,27 @@ import {
   AlertCircle,
 } from "lucide-react";
 
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+}
+
+async function clearStaleLocalAuth() {
+  try {
+    await withTimeout(supabase.auth.signOut({ scope: "local" }), 600, undefined);
+  } catch {
+    // Ignore storage lock errors during cleanup
+  }
+}
+
 function HomePortalInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = searchParams.get("next") || "";
+  const rawNext = searchParams.get("next") || "";
+  const safeNextPath =
+    rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "";
   const initialMode = searchParams.get("mode") === "register" ? "register" : "signin";
 
   const [checkingSession, setCheckingSession] = useState(true);
@@ -47,43 +64,72 @@ function HomePortalInner() {
   const [infoMsg, setInfoMsg] = useState("");
 
   useEffect(() => {
-    async function checkExistingSession() {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
+    let active = true;
+    setSubmitting(false);
 
-      const resolved = await getCurrentUserRoleAction(session?.access_token);
-      if (resolved.role === "admin") {
-        router.replace("/admin");
-        return;
+    async function checkExistingSession() {
+      try {
+        const sessionRes = await withTimeout(
+          supabase.auth.getSession(),
+          3000,
+          { data: { session: null }, error: null }
+        );
+        const token = sessionRes.data.session?.access_token;
+
+        const resolved = await withTimeout(
+          getCurrentUserRoleAction(token),
+          3500,
+          { role: null } as Awaited<ReturnType<typeof getCurrentUserRoleAction>>
+        );
+
+        if (!active) return;
+
+        if (resolved.role === "admin") {
+          router.replace("/admin");
+          return;
+        }
+        if (resolved.role === "teacher") {
+          router.replace("/teacher");
+          return;
+        }
+        if (resolved.role === "student") {
+          router.replace(safeNextPath || "/dashboard");
+          return;
+        }
+      } catch {
+        // Fall through to login form if session check fails
+      } finally {
+        if (active) setCheckingSession(false);
       }
-      if (resolved.role === "teacher") {
-        router.replace("/teacher");
-        return;
-      }
-      if (resolved.role === "student") {
-        router.replace(nextPath && nextPath.startsWith("/") ? nextPath : "/dashboard");
-        return;
-      }
-      setCheckingSession(false);
     }
 
     checkExistingSession();
-  }, [router, nextPath]);
+    return () => {
+      active = false;
+    };
+  }, [router, safeNextPath]);
 
   const handleStudentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+
     setErrorMsg("");
     setInfoMsg("");
     setSubmitting(true);
 
     try {
       if (studentAuthMode === "register") {
-        if (!fullName.trim() || !rollNo.trim() || !studentEmail.trim() || studentPassword.length < 6) {
+        if (
+          !fullName.trim() ||
+          !rollNo.trim() ||
+          !studentEmail.trim() ||
+          studentPassword.length < 6
+        ) {
           setErrorMsg("Please complete all fields (password must be at least 6 characters).");
-          setSubmitting(false);
           return;
         }
+
+        await clearStaleLocalAuth();
 
         const { data, error } = await supabase.auth.signUp({
           email: studentEmail.trim().toLowerCase(),
@@ -99,22 +145,22 @@ function HomePortalInner() {
 
         if (error) {
           setErrorMsg(error.message);
-          setSubmitting(false);
           return;
         }
 
         if (data.session) {
-          router.replace(nextPath && nextPath.startsWith("/") ? nextPath : "/dashboard");
+          window.location.assign(safeNextPath || "/dashboard");
           return;
         }
 
         setInfoMsg("Account created. Please sign in with your email and password.");
         setStudentAuthMode("signin");
-        setSubmitting(false);
         return;
       }
 
-      // Student Sign In
+      // Student Sign In: clear any leftover session lock first
+      await clearStaleLocalAuth();
+
       const { data, error } = await supabase.auth.signInWithPassword({
         email: studentEmail.trim().toLowerCase(),
         password: studentPassword,
@@ -122,25 +168,37 @@ function HomePortalInner() {
 
       if (error || !data.session) {
         setErrorMsg(error?.message || "Invalid email or password.");
-        setSubmitting(false);
         return;
       }
 
       const roleInfo = await getCurrentUserRoleAction(data.session.access_token);
-      if (roleInfo.role === "teacher") {
-        router.replace("/teacher");
+
+      if (roleInfo.role === "teacher" || roleInfo.role === "admin") {
+        await clearStaleLocalAuth();
+        setErrorMsg(
+          "This account belongs to Faculty/Admin. Please switch to the Faculty Portal tab to sign in."
+        );
         return;
       }
 
-      router.replace(nextPath && nextPath.startsWith("/") ? nextPath : "/dashboard");
+      if (roleInfo.role !== "student") {
+        await clearStaleLocalAuth();
+        setErrorMsg("Student profile not found. Please register a student account first.");
+        return;
+      }
+
+      window.location.assign(safeNextPath || "/dashboard");
     } catch {
       setErrorMsg("Unable to complete authentication. Please try again.");
+    } finally {
       setSubmitting(false);
     }
   };
 
   const handleFacultySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+
     setErrorMsg("");
     setInfoMsg("");
 
@@ -157,17 +215,19 @@ function HomePortalInner() {
     try {
       // Stealth Super Admin verification when Email is left blank
       if (!emailTrimmed) {
+        await clearStaleLocalAuth();
         const adminRes = await loginAsAdmin(passTrimmed);
         if (adminRes.ok) {
-          router.replace("/admin");
+          window.location.assign("/admin");
           return;
         }
         setErrorMsg(adminRes.error || "Invalid faculty credentials.");
-        setSubmitting(false);
         return;
       }
 
       // Standard Faculty / Teacher authentication
+      await clearStaleLocalAuth();
+
       const { data, error } = await supabase.auth.signInWithPassword({
         email: emailTrimmed.toLowerCase(),
         password: passTrimmed,
@@ -175,21 +235,20 @@ function HomePortalInner() {
 
       if (error || !data.session) {
         setErrorMsg("Invalid faculty email or password.");
-        setSubmitting(false);
         return;
       }
 
       const verifyRes = await verifyTeacherAccountAction(data.session.access_token);
       if (!verifyRes.ok) {
-        await supabase.auth.signOut();
+        await clearStaleLocalAuth();
         setErrorMsg(verifyRes.error || "Access denied.");
-        setSubmitting(false);
         return;
       }
 
-      router.replace("/teacher");
+      window.location.assign("/teacher");
     } catch {
       setErrorMsg("Authentication failed. Please try again.");
+    } finally {
       setSubmitting(false);
     }
   };
@@ -263,6 +322,7 @@ function HomePortalInner() {
                 type="button"
                 onClick={() => {
                   setRoleTab("student");
+                  setSubmitting(false);
                   setErrorMsg("");
                   setInfoMsg("");
                 }}
@@ -278,6 +338,7 @@ function HomePortalInner() {
                 type="button"
                 onClick={() => {
                   setRoleTab("faculty");
+                  setSubmitting(false);
                   setErrorMsg("");
                   setInfoMsg("");
                 }}
@@ -291,7 +352,7 @@ function HomePortalInner() {
               </button>
             </div>
 
-            {nextPath && roleTab === "student" && (
+            {safeNextPath && roleTab === "student" && (
               <div className="text-xs bg-blue-50 border border-blue-200 text-blue-950 px-3.5 py-2.5 rounded-xl">
                 Sign in or create a student account to accept your course invitation.
               </div>
@@ -320,11 +381,14 @@ function HomePortalInner() {
                     type="button"
                     onClick={() => {
                       setStudentAuthMode(studentAuthMode === "signin" ? "register" : "signin");
+                      setSubmitting(false);
                       setErrorMsg("");
                     }}
                     className="text-xs font-semibold text-blue-900 hover:underline"
                   >
-                    {studentAuthMode === "signin" ? "Create new account" : "Already registered? Sign in"}
+                    {studentAuthMode === "signin"
+                      ? "Create new account"
+                      : "Already registered? Sign in"}
                   </button>
                 </div>
 

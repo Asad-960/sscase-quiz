@@ -56,6 +56,7 @@ function GoogleFormsQuizEditorInner() {
     allowRetakes: true,
     allowResume: true,
     allowExplanation: false,
+    fullscreenBlurShield: true,
   });
 
   const [saving, setSaving] = useState(false);
@@ -105,6 +106,7 @@ function GoogleFormsQuizEditorInner() {
         allowRetakes: Boolean(qz.settings?.allowRetakes),
         allowResume: qz.settings?.allowResume !== false,
         allowExplanation: Boolean(qz.settings?.allowExplanation),
+        fullscreenBlurShield: qz.settings?.fullscreenBlurShield !== false,
       });
       setLoading(false);
     }
@@ -266,7 +268,6 @@ function GoogleFormsQuizEditorInner() {
             const qText = String(r[0]).trim();
             const col1 = r[1] !== undefined && r[1] !== null ? String(r[1]).trim() : "";
 
-            // Support 4-column pipe-separated format: Question | Opt1|Opt2|Opt3|Opt4 | Answer | Note
             if (col1.includes("|")) {
               const opts = col1
                 .split("|")
@@ -284,7 +285,6 @@ function GoogleFormsQuizEditorInner() {
               continue;
             }
 
-            // Support 7-column format: Question | OptA | OptB | OptC | OptD | Answer | Note
             const opts = [r[1], r[2], r[3], r[4]]
               .map((c) => (c !== undefined && c !== null ? String(c).trim() : ""))
               .filter(Boolean);
@@ -593,6 +593,18 @@ function GoogleFormsQuizEditorInner() {
                 checked={settings.trackTabSwitches}
                 onChange={(e) =>
                   setSettings((s) => ({ ...s, trackTabSwitches: e.target.checked }))
+                }
+                className="accent-blue-950 w-4 h-4"
+              />
+            </label>
+
+            <label className="flex items-center justify-between bg-blue-50/70 border border-blue-200 px-3 py-2 rounded-xl cursor-pointer">
+              <span className="font-medium text-blue-950">Fullscreen & Blur Shield</span>
+              <input
+                type="checkbox"
+                checked={Boolean(settings.fullscreenBlurShield)}
+                onChange={(e) =>
+                  setSettings((s) => ({ ...s, fullscreenBlurShield: e.target.checked }))
                 }
                 className="accent-blue-950 w-4 h-4"
               />
