@@ -1,27 +1,30 @@
 "use client";
 
-import { Suspense, useEffect, useState, useCallback, useRef } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { supabase, UserProfile, QuizRecord, GradedAnswer, AttemptRecord } from "@/lib/supabase";
+import { GradedAnswer, QuizRecord, SanitizedQuestion, UserProfile, supabase } from "@/lib/supabase";
 import {
-  startStudentAttemptAction,
-  submitStudentAttemptAction,
+  autosaveAttemptProgressAction,
   getQuestionExplanationAction,
-  SanitizedQuestion,
+  getStudentExamOverviewAction,
+  startOrResumeAttemptAction,
+  submitStudentAttemptAction,
 } from "@/app/actions";
+import { isQuizAvailableNow } from "@/lib/quiz-engine";
 import {
-  Clock,
-  CheckCircle2,
-  XCircle,
-  ArrowRight,
-  ArrowLeft,
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  Clock,
   GraduationCap,
-  RotateCcw,
   Lightbulb,
   PanelRightClose,
-  BookOpen,
+  PlayCircle,
+  RotateCcw,
+  XCircle,
 } from "lucide-react";
 
 function StudentExamPortalInner() {
@@ -30,9 +33,17 @@ function StudentExamPortalInner() {
   const isRetakeQuery = searchParams.get("retake") === "1";
   const router = useRouter();
 
+  const [accessToken, setAccessToken] = useState("");
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [quiz, setQuiz] = useState<QuizRecord | null>(null);
-  const [notFound, setNotFound] = useState(false);
+  const [accessError, setAccessError] = useState("");
+
+  const [resumableMeta, setResumableMeta] = useState<{
+    id: string;
+    currentQ: number;
+    totalQ: number;
+    secondsLeft: number | null;
+  } | null>(null);
 
   const [attemptId, setAttemptId] = useState<string | null>(null);
   const [activeQuestions, setActiveQuestions] = useState<SanitizedQuestion[]>([]);
@@ -44,6 +55,7 @@ function StudentExamPortalInner() {
   const [startError, setStartError] = useState("");
   const [starting, setStarting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [showUnansweredConfirm, setShowUnansweredConfirm] = useState(false);
 
   // Split-panel Explanation state (stays hidden until student clicks to open)
   const [explanationOpen, setExplanationOpen] = useState<Record<number, boolean>>({});
@@ -56,12 +68,18 @@ function StudentExamPortalInner() {
   const [gradedList, setGradedList] = useState<GradedAnswer[]>([]);
 
   const answersRef = useRef<Record<number, string>>({});
+  const currentIndexRef = useRef(0);
   const tabSwitchesRef = useRef(0);
   const submittedRef = useRef(false);
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     answersRef.current = answers;
   }, [answers]);
+
+  useEffect(() => {
+    currentIndexRef.current = currentIndex;
+  }, [currentIndex]);
 
   useEffect(() => {
     async function initPortal() {
@@ -69,49 +87,30 @@ function StudentExamPortalInner() {
         data: { session },
       } = await supabase.auth.getSession();
 
-      if (!session?.user) {
-        router.replace("/");
+      if (!session?.access_token) {
+        router.replace(`/?next=${encodeURIComponent(`/quiz/${id}`)}`);
         return;
       }
 
-      const [{ data: profData }, { data: quizData, error: quizErr }] = await Promise.all([
-        supabase.from("profiles").select("*").eq("id", session.user.id).single(),
-        supabase
-          .from("quizzes")
-          .select("id, title, course_code, is_active, settings, created_at")
-          .eq("id", id)
-          .single(),
-      ]);
+      setAccessToken(session.access_token);
+      const res = await getStudentExamOverviewAction(session.access_token, id);
 
-      if (!profData) {
-        router.replace("/");
+      if (!res.ok || !res.quiz || !res.profile) {
+        setAccessError(res.error || "Assessment unavailable.");
         return;
       }
-      setProfile(profData as UserProfile);
 
-      if (quizErr || !quizData) {
-        setNotFound(true);
-        return;
-      }
-      const loadedQuiz = { ...quizData, questions: [] } as unknown as QuizRecord;
-      setQuiz(loadedQuiz);
+      setProfile(res.profile);
+      setQuiz(res.quiz);
+      setResumableMeta(res.resumableAttempt || null);
 
-      const { data: existingAttempts } = await supabase
-        .from("attempts")
-        .select("*")
-        .eq("quiz_id", id)
-        .eq("user_id", session.user.id)
-        .eq("status", "completed")
-        .order("submitted_at", { ascending: false });
-
-      if (existingAttempts && existingAttempts.length > 0) {
-        const allowRetakes = Boolean(loadedQuiz.settings.allowRetakes);
+      if (!res.resumableAttempt && res.latestCompleted) {
+        const allowRetakes = Boolean(res.quiz.settings.allowRetakes);
         if (!allowRetakes || !isRetakeQuery) {
-          const latest = existingAttempts[0] as AttemptRecord;
-          setFinalScore(latest.score);
-          setTotalAnsweredQuestions(latest.total_q);
-          setTabSwitches(latest.tab_switches);
-          setGradedList(Array.isArray(latest.answers) ? latest.answers : []);
+          setFinalScore(res.latestCompleted.score);
+          setTotalAnsweredQuestions(res.latestCompleted.totalQ);
+          setTabSwitches(res.latestCompleted.tabSwitches);
+          setGradedList(res.latestCompleted.gradedList || []);
           setFinished(true);
         }
       }
@@ -119,6 +118,32 @@ function StudentExamPortalInner() {
 
     if (id) initPortal();
   }, [id, router, isRetakeQuery]);
+
+  const scheduleAutosave = useCallback(
+    (nextAnswers: Record<number, string>, nextIdx: number, nextTabs: number) => {
+      if (!attemptId || !accessToken || submittedRef.current) return;
+      if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+
+      autosaveTimerRef.current = setTimeout(() => {
+        autosaveAttemptProgressAction(accessToken, {
+          attemptId,
+          currentQ: nextIdx + 1,
+          displayAnswers: nextAnswers,
+          tabSwitches: nextTabs,
+        });
+      }, 350);
+    },
+    [attemptId, accessToken]
+  );
+
+  const handleSelectOption = (qDisplayIdx: number, optText: string) => {
+    setAnswers((prev) => {
+      const updated = { ...prev, [qDisplayIdx]: optText };
+      answersRef.current = updated;
+      scheduleAutosave(updated, currentIndexRef.current, tabSwitchesRef.current);
+      return updated;
+    });
+  };
 
   const handleResetForRetake = () => {
     submittedRef.current = false;
@@ -133,12 +158,13 @@ function StudentExamPortalInner() {
     setExplanationCache({});
     setLoadingExplanation({});
     setAttemptId(null);
+    setResumableMeta(null);
     setStartError("");
     setFinished(false);
   };
 
   const handleToggleQuestionExplanation = async (displayIdx: number, canonicalQIndex: number) => {
-    if (!attemptId || !profile) return;
+    if (!attemptId || !accessToken) return;
 
     const currentlyOpen = Boolean(explanationOpen[displayIdx]);
     if (currentlyOpen) {
@@ -147,13 +173,11 @@ function StudentExamPortalInner() {
     }
 
     setExplanationOpen((prev) => ({ ...prev, [displayIdx]: true }));
-
     if (explanationCache[canonicalQIndex] !== undefined) return;
 
     setLoadingExplanation((prev) => ({ ...prev, [canonicalQIndex]: true }));
-    const res = await getQuestionExplanationAction({
+    const res = await getQuestionExplanationAction(accessToken, {
       attemptId,
-      userId: profile.id,
       qIndex: canonicalQIndex,
     });
     setLoadingExplanation((prev) => ({ ...prev, [canonicalQIndex]: false }));
@@ -168,20 +192,13 @@ function StudentExamPortalInner() {
     }
   };
 
-  const startQuiz = async () => {
-    if (!quiz || !profile || starting) return;
+  const startOrResumeQuiz = async () => {
+    if (!quiz || !accessToken || starting) return;
     setStarting(true);
     setStartError("");
     submittedRef.current = false;
 
-    const res = await startStudentAttemptAction({
-      quizId: quiz.id,
-      userId: profile.id,
-      studentName: profile.full_name,
-      rollNo: profile.roll_no || "N/A",
-      university: profile.university || "N/A",
-    });
-
+    const res = await startOrResumeAttemptAction(accessToken, quiz.id);
     setStarting(false);
 
     if (!res.ok || !res.attemptId || !res.questions) {
@@ -189,34 +206,37 @@ function StudentExamPortalInner() {
       return;
     }
 
+    const restored = res.restoredAnswers || {};
+    const restoredIdx = res.currentIndex ?? 0;
+    const restoredTabs = res.tabSwitches ?? 0;
+
+    answersRef.current = restored;
+    currentIndexRef.current = restoredIdx;
+    tabSwitchesRef.current = restoredTabs;
+
     setActiveQuestions(res.questions);
     setTotalAnsweredQuestions(res.questions.length);
-    setCurrentIndex(0);
-    setAnswers({});
+    setCurrentIndex(restoredIdx);
+    setAnswers(restored);
+    setTabSwitches(restoredTabs);
     setExplanationOpen({});
     setExplanationCache({});
     setAttemptId(res.attemptId);
-    if (quiz.settings.timerMinutes > 0) {
-      setSecondsLeft(quiz.settings.timerMinutes * 60);
-    }
+    setSecondsLeft(res.secondsLeft ?? null);
   };
 
-  const finishQuiz = useCallback(async () => {
-    if (submittedRef.current || !attemptId || !profile) return;
+  const executeFinalSubmit = useCallback(async () => {
+    if (submittedRef.current || !attemptId || !accessToken) return;
     submittedRef.current = true;
+    setShowUnansweredConfirm(false);
     setSubmitting(true);
 
-    const currentAnswers = answersRef.current;
-    const responses = activeQuestions.map((q, idx) => ({
-      qIndex: q.qIndex,
-      chosen: currentAnswers[idx] || "",
-    }));
+    if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
 
-    const res = await submitStudentAttemptAction({
+    const res = await submitStudentAttemptAction(accessToken, {
       attemptId,
-      userId: profile.id,
+      displayAnswers: answersRef.current,
       tabSwitches: tabSwitchesRef.current,
-      responses,
     });
 
     setSubmitting(false);
@@ -230,46 +250,62 @@ function StudentExamPortalInner() {
       submittedRef.current = false;
       alert("Submission error: " + (res.error || "Please try again."));
     }
-  }, [attemptId, profile, activeQuestions]);
+  }, [attemptId, accessToken, activeQuestions.length]);
+
+  const requestSubmitWithCheck = useCallback(() => {
+    const unanswered = activeQuestions.filter((_, idx) => !answersRef.current[idx]).length;
+    if (unanswered > 0) {
+      setShowUnansweredConfirm(true);
+      return;
+    }
+    executeFinalSubmit();
+  }, [activeQuestions, executeFinalSubmit]);
 
   useEffect(() => {
     if (secondsLeft === null || finished || !attemptId) return;
     if (secondsLeft <= 0) {
-      finishQuiz();
+      executeFinalSubmit();
       return;
     }
     const timer = setInterval(() => setSecondsLeft((s) => (s !== null ? s - 1 : null)), 1000);
     return () => clearInterval(timer);
-  }, [secondsLeft, finished, attemptId, finishQuiz]);
+  }, [secondsLeft, finished, attemptId, executeFinalSubmit]);
 
   useEffect(() => {
     if (!attemptId || finished || !quiz?.settings.trackTabSwitches) return;
 
-    const handleVisibility = async () => {
+    const handleVisibility = () => {
       if (document.hidden) {
         const nextCount = tabSwitchesRef.current + 1;
         tabSwitchesRef.current = nextCount;
         setTabSwitches(nextCount);
         setTabWarning(true);
-        await supabase.from("attempts").update({ tab_switches: nextCount }).eq("id", attemptId);
+        scheduleAutosave(answersRef.current, currentIndexRef.current, nextCount);
       }
     };
 
     document.addEventListener("visibilitychange", handleVisibility);
     return () => document.removeEventListener("visibilitychange", handleVisibility);
-  }, [attemptId, finished, quiz?.settings.trackTabSwitches]);
+  }, [attemptId, finished, quiz?.settings.trackTabSwitches, scheduleAutosave]);
 
-  const handleNext = useCallback(async () => {
+  const goToQuestionIndex = useCallback(
+    (nextIdx: number) => {
+      if (nextIdx < 0 || nextIdx >= activeQuestions.length) return;
+      setCurrentIndex(nextIdx);
+      currentIndexRef.current = nextIdx;
+      scheduleAutosave(answersRef.current, nextIdx, tabSwitchesRef.current);
+    },
+    [activeQuestions.length, scheduleAutosave]
+  );
+
+  const handleNext = useCallback(() => {
     const nextIdx = currentIndex + 1;
     if (nextIdx >= activeQuestions.length) {
-      await finishQuiz();
+      requestSubmitWithCheck();
       return;
     }
-    setCurrentIndex(nextIdx);
-    if (attemptId) {
-      await supabase.from("attempts").update({ current_q: nextIdx + 1 }).eq("id", attemptId);
-    }
-  }, [currentIndex, activeQuestions.length, attemptId, finishQuiz]);
+    goToQuestionIndex(nextIdx);
+  }, [currentIndex, activeQuestions.length, goToQuestionIndex, requestSubmitWithCheck]);
 
   useEffect(() => {
     if (!attemptId || finished || !quiz?.settings.oneAtATime) return;
@@ -280,7 +316,7 @@ function StudentExamPortalInner() {
       const key = e.key.toUpperCase();
       const map: Record<string, number> = { "1": 0, A: 0, "2": 1, B: 1, "3": 2, C: 2, "4": 3, D: 3 };
       if (map[key] !== undefined && currentQ.options[map[key]]) {
-        setAnswers((prev) => ({ ...prev, [currentIndex]: currentQ.options[map[key]] }));
+        handleSelectOption(currentIndex, currentQ.options[map[key]]);
       } else if (e.key === "Enter" && answersRef.current[currentIndex]) {
         e.preventDefault();
         handleNext();
@@ -291,17 +327,19 @@ function StudentExamPortalInner() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [attemptId, finished, quiz?.settings.oneAtATime, activeQuestions, currentIndex, handleNext]);
 
-  if (notFound) {
+  const subjectBackHref = quiz?.subject_id ? `/dashboard/subjects/${quiz.subject_id}` : "/dashboard";
+
+  if (accessError) {
     return (
       <div className="min-h-screen bg-slate-50 text-slate-800 flex items-center justify-center p-6">
         <div className="max-w-md text-center bg-white border border-slate-200 rounded-2xl p-8 space-y-4">
-          <h1 className="text-xl font-bold">Assessment Not Found</h1>
-          <p className="text-slate-500 text-sm">This quiz may have been removed by your instructor.</p>
+          <h1 className="text-xl font-bold">Assessment Unavailable</h1>
+          <p className="text-slate-500 text-sm">{accessError}</p>
           <Link
             href="/dashboard"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-900 hover:underline"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-950 hover:underline"
           >
-            <ArrowLeft className="w-3.5 h-3.5" /> Return to Student Dashboard
+            <ArrowLeft className="w-3.5 h-3.5" /> Return to My Subjects
           </Link>
         </div>
       </div>
@@ -311,12 +349,14 @@ function StudentExamPortalInner() {
   if (!quiz || !profile) {
     return (
       <div className="min-h-screen bg-slate-50 text-slate-500 flex items-center justify-center text-sm">
-        Preparing assessment environment...
+        Preparing Quiz @ Case environment...
       </div>
     );
   }
 
-  // 1. SUBMITTED SCORE & ANSWER REVIEW VIEW
+  const formatTime = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+
+  // 1. COMPLETED SCORE & GRADED ANSWER KEY VIEW
   if (finished) {
     const denom = totalAnsweredQuestions || 1;
     const pct = Math.round((finalScore / denom) * 100);
@@ -335,7 +375,7 @@ function StudentExamPortalInner() {
             <div className="grid grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-4">
               <div>
                 <div className="text-xs text-slate-500">Score</div>
-                <div className="text-2xl font-bold text-blue-900 tabular-nums">
+                <div className="text-2xl font-bold text-blue-950 tabular-nums">
                   {finalScore}/{denom}
                 </div>
               </div>
@@ -357,16 +397,16 @@ function StudentExamPortalInner() {
 
             <div className="flex flex-wrap items-center justify-center gap-3">
               <Link
-                href="/dashboard"
+                href={subjectBackHref}
                 className="inline-flex items-center gap-2 border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold px-5 py-2.5 rounded-xl transition"
               >
-                <ArrowLeft className="w-3.5 h-3.5" /> Back to All Quizzes
+                <ArrowLeft className="w-3.5 h-3.5" /> Back to Subject Quizzes
               </Link>
 
-              {quiz.settings.allowRetakes && quiz.is_active && (
+              {quiz.settings.allowRetakes && isQuizAvailableNow(quiz).available && (
                 <button
                   onClick={handleResetForRetake}
-                  className="inline-flex items-center gap-2 bg-blue-900 hover:bg-blue-800 text-white text-xs font-semibold px-5 py-2.5 rounded-xl transition"
+                  className="inline-flex items-center gap-2 bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold px-5 py-2.5 rounded-xl transition"
                 >
                   <RotateCcw className="w-3.5 h-3.5" /> Retake Assessment
                 </button>
@@ -397,7 +437,13 @@ function StudentExamPortalInner() {
                     )}
                   </div>
                   <div className="text-xs space-y-1">
-                    <p className={item.isCorrect ? "text-emerald-700 font-medium" : "text-rose-700 font-medium"}>
+                    <p
+                      className={
+                        item.isCorrect
+                          ? "text-emerald-700 font-medium"
+                          : "text-rose-700 font-medium"
+                      }
+                    >
                       Your Answer: {item.chosen || "Not answered"}
                     </p>
                     {!item.isCorrect && (
@@ -419,23 +465,41 @@ function StudentExamPortalInner() {
     );
   }
 
-  // 2. PRE-EXAM BRIEFING SCREEN
+  // 2. PRE-EXAM BRIEFING / RESUME SCREEN
   if (!attemptId) {
+    const avail = isQuizAvailableNow(quiz);
     return (
       <main className="min-h-screen bg-slate-50 text-slate-900 flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-7 shadow-xs space-y-6">
           <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-900 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-md">
-              <GraduationCap className="w-3.5 h-3.5" /> {quiz.course_code || "Assessment Briefing"}
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-blue-950 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-md">
+              <GraduationCap className="w-3.5 h-3.5" /> {quiz.course_code || "Quiz @ Case"}
             </div>
             <h1 className="text-2xl font-bold text-slate-900">{quiz.title}</h1>
             <p className="text-slate-500 text-xs">
               {quiz.settings.questionCount} Questions •{" "}
-              {quiz.settings.timerMinutes > 0 ? `${quiz.settings.timerMinutes} Minutes` : "Untimed"}
-              {quiz.settings.trackTabSwitches ? " • Tab Focus Monitored" : ""}
-              {quiz.settings.allowExplanation ? " • Explanations Enabled" : ""}
+              {quiz.settings.timerMinutes > 0
+                ? `${quiz.settings.timerMinutes} Minutes`
+                : "Untimed"}
+              {quiz.settings.allowResume ? " • Auto-Save Resume" : ""}
             </p>
           </div>
+
+          {resumableMeta && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-1 text-xs text-amber-950">
+              <div className="font-bold flex items-center gap-1.5">
+                <PlayCircle className="w-4 h-4 text-amber-700" /> Active Session Found
+              </div>
+              <p className="text-amber-800">
+                Your previous answers are saved (Question {resumableMeta.currentQ} of{" "}
+                {resumableMeta.totalQ}
+                {resumableMeta.secondsLeft !== null
+                  ? ` • ${formatTime(resumableMeta.secondsLeft)} remaining`
+                  : ""}
+                ).
+              </p>
+            </div>
+          )}
 
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2 text-xs">
             <div className="flex justify-between">
@@ -452,29 +516,35 @@ function StudentExamPortalInner() {
             </div>
           </div>
 
-          {startError && (
+          {(startError || !avail.available) && (
             <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 px-3.5 py-2.5 rounded-xl">
-              {startError}
+              {startError || avail.reason}
             </div>
           )}
 
           <div className="flex gap-3">
             <Link
-              href="/dashboard"
+              href={subjectBackHref}
               className="px-4 py-3 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold"
             >
-              Cancel
+              Back
             </Link>
             <button
-              onClick={startQuiz}
-              disabled={!quiz.is_active || starting}
-              className="flex-1 bg-blue-900 hover:bg-blue-800 disabled:opacity-40 text-white font-semibold py-3 rounded-xl text-sm transition"
+              onClick={startOrResumeQuiz}
+              disabled={!avail.available || starting}
+              className={`flex-1 font-semibold py-3 rounded-xl text-sm text-white transition ${
+                resumableMeta
+                  ? "bg-amber-600 hover:bg-amber-500 disabled:opacity-40"
+                  : "bg-blue-950 hover:bg-blue-900 disabled:opacity-40"
+              }`}
             >
               {starting
-                ? "Preparing Questions..."
-                : quiz.is_active
+                ? "Restoring Session..."
+                : resumableMeta
+                ? "Resume Assessment"
+                : avail.available
                 ? "Begin Assessment"
-                : "Assessment Closed"}
+                : "Unavailable"}
             </button>
           </div>
         </div>
@@ -482,10 +552,11 @@ function StudentExamPortalInner() {
     );
   }
 
-  const formatTime = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
   const explanationsAllowed = Boolean(quiz.settings.allowExplanation);
+  const answeredCount = activeQuestions.filter((_, idx) => Boolean(answers[idx])).length;
+  const unansweredCount = activeQuestions.length - answeredCount;
 
-  // 3. ALL-AT-ONCE MODE (WITH OPTIONAL PER-QUESTION EXPLANATION SPLIT/DRAWER)
+  // 3. ALL-AT-ONCE MODE
   if (!quiz.settings.oneAtATime) {
     return (
       <main className="min-h-screen bg-slate-50 text-slate-900 py-8 px-4">
@@ -494,7 +565,8 @@ function StudentExamPortalInner() {
             <div>
               <h1 className="font-bold text-sm text-slate-900">{quiz.title}</h1>
               <p className="text-xs text-slate-500">
-                {profile.full_name} ({profile.roll_no})
+                {profile.full_name} ({profile.roll_no}) • Answered {answeredCount}/
+                {activeQuestions.length}
               </p>
             </div>
             {secondsLeft !== null && (
@@ -527,10 +599,10 @@ function StudentExamPortalInner() {
                         className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-semibold transition ${
                           isExpOpen
                             ? "bg-amber-100 border-amber-300 text-amber-900"
-                            : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-amber-50 hover:border-amber-200 hover:text-amber-900"
+                            : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-amber-50 hover:border-amber-200"
                         }`}
                       >
-                        <Lightbulb className="w-3.5 h-3.5" />
+                        <Lightbulb className="w-3.5 h-3.5 text-amber-600" />
                         {isExpOpen ? "Hide Note" : "Explanation"}
                       </button>
                     )}
@@ -540,10 +612,10 @@ function StudentExamPortalInner() {
                     {q.options.map((opt, oIdx) => (
                       <button
                         key={oIdx}
-                        onClick={() => setAnswers((prev) => ({ ...prev, [idx]: opt }))}
+                        onClick={() => handleSelectOption(idx, opt)}
                         className={`w-full text-left px-4 py-2.5 rounded-xl border text-sm transition ${
                           answers[idx] === opt
-                            ? "bg-blue-50 border-blue-900 text-blue-950 font-medium"
+                            ? "bg-blue-50 border-blue-950 text-blue-950 font-medium"
                             : "bg-white border-slate-200 hover:border-slate-300 text-slate-700"
                         }`}
                       >
@@ -554,26 +626,24 @@ function StudentExamPortalInner() {
                 </div>
 
                 {isExpOpen && (
-                  <div className="lg:col-span-5 bg-amber-50/70 border border-amber-200 rounded-xl p-4 flex flex-col justify-between space-y-3">
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-xs font-bold text-amber-900">
-                        <span className="flex items-center gap-1.5">
-                          <BookOpen className="w-3.5 h-3.5" /> Instructor Explanation
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setExplanationOpen((prev) => ({ ...prev, [idx]: false }))}
-                          className="text-amber-700 hover:text-amber-950"
-                        >
-                          <PanelRightClose className="w-4 h-4" />
-                        </button>
-                      </div>
-                      <p className="text-xs text-slate-800 leading-relaxed whitespace-pre-line">
-                        {loadingExplanation[q.qIndex]
-                          ? "Loading explanation..."
-                          : explanationCache[q.qIndex]}
-                      </p>
+                  <div className="lg:col-span-5 bg-amber-50/70 border border-amber-200 rounded-xl p-4 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-bold text-amber-900">
+                      <span className="flex items-center gap-1.5">
+                        <BookOpen className="w-3.5 h-3.5" /> Instructor Explanation
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setExplanationOpen((prev) => ({ ...prev, [idx]: false }))}
+                        className="text-amber-700 hover:text-amber-950"
+                      >
+                        <PanelRightClose className="w-4 h-4" />
+                      </button>
                     </div>
+                    <p className="text-xs text-slate-800 leading-relaxed whitespace-pre-line">
+                      {loadingExplanation[q.qIndex]
+                        ? "Loading explanation..."
+                        : explanationCache[q.qIndex]}
+                    </p>
                   </div>
                 )}
               </div>
@@ -581,18 +651,45 @@ function StudentExamPortalInner() {
           })}
 
           <button
-            onClick={finishQuiz}
+            onClick={requestSubmitWithCheck}
             disabled={submitting}
-            className="w-full bg-blue-900 hover:bg-blue-800 disabled:opacity-40 text-white font-semibold py-3.5 rounded-xl text-sm"
+            className="w-full bg-blue-950 hover:bg-blue-900 disabled:opacity-40 text-white font-semibold py-3.5 rounded-xl text-sm"
           >
             {submitting ? "Grading Assessment..." : "Submit Assessment"}
           </button>
         </div>
+
+        {/* Unanswered Confirmation Modal */}
+        {showUnansweredConfirm && (
+          <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-2xs flex items-center justify-center p-4 z-50">
+            <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-lg">
+              <h3 className="font-bold text-base text-slate-900">Submit Assessment?</h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                You still have <strong>{unansweredCount}</strong> unanswered question
+                {unansweredCount === 1 ? "" : "s"}. Do you want to review them or submit now?
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  onClick={() => setShowUnansweredConfirm(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
+                >
+                  Review Questions
+                </button>
+                <button
+                  onClick={executeFinalSubmit}
+                  className="px-4 py-2 rounded-xl bg-blue-950 text-white text-xs font-semibold"
+                >
+                  Submit Anyway
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </main>
     );
   }
 
-  // 4. ONE QUESTION AT A TIME FOCUS PLAYER (WITH SPLIT-SCREEN EXPLANATION PANEL)
+  // 4. ONE QUESTION AT A TIME FOCUS PLAYER (WITH NAVIGATOR PILLS & SPLIT-SCREEN EXPLANATION)
   const currentQ = activeQuestions[currentIndex];
   const progressPct = ((currentIndex + 1) / activeQuestions.length) * 100;
   const canShowCurrentExplanation = explanationsAllowed && currentQ.hasExplanation;
@@ -600,7 +697,11 @@ function StudentExamPortalInner() {
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-center items-center p-4">
-      <div className={`w-full transition-all duration-300 space-y-5 ${isSplitOpen ? "max-w-5xl" : "max-w-2xl"}`}>
+      <div
+        className={`w-full transition-all duration-300 space-y-4 ${
+          isSplitOpen ? "max-w-5xl" : "max-w-2xl"
+        }`}
+      >
         {tabWarning && (
           <div className="flex items-center justify-between bg-amber-50 border border-amber-300 text-amber-900 text-xs px-4 py-2.5 rounded-xl">
             <span className="flex items-center gap-2 font-medium">
@@ -637,15 +738,43 @@ function StudentExamPortalInner() {
           </div>
         </div>
 
+        {/* Question Navigator Pills */}
+        <div className="flex flex-wrap items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-2.5">
+          {activeQuestions.map((_, idx) => {
+            const isAnswered = Boolean(answers[idx]);
+            const isCurrent = idx === currentIndex;
+            return (
+              <button
+                key={idx}
+                type="button"
+                onClick={() => goToQuestionIndex(idx)}
+                className={`w-7 h-7 rounded-lg text-[11px] font-bold tabular-nums transition border ${
+                  isCurrent
+                    ? "bg-blue-950 text-white border-blue-950"
+                    : isAnswered
+                    ? "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
+                    : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
+                }`}
+              >
+                {idx + 1}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
           <div
-            className="h-full bg-blue-900 transition-all duration-300"
+            className="h-full bg-blue-950 transition-all duration-300"
             style={{ width: `${progressPct}%` }}
           />
         </div>
 
-        {/* Split-Screen Container (Expands to 2 columns only when student opens Explanation) */}
-        <div className={`grid grid-cols-1 ${isSplitOpen ? "lg:grid-cols-12" : ""} gap-5 items-stretch`}>
+        {/* Split-Screen Container */}
+        <div
+          className={`grid grid-cols-1 ${
+            isSplitOpen ? "lg:grid-cols-12" : ""
+          } gap-5 items-stretch`}
+        >
           {/* Left / Primary Question Pane */}
           <div
             className={`${
@@ -681,17 +810,17 @@ function StudentExamPortalInner() {
                   return (
                     <button
                       key={idx}
-                      onClick={() => setAnswers((prev) => ({ ...prev, [currentIndex]: opt }))}
+                      onClick={() => handleSelectOption(currentIndex, opt)}
                       className={`w-full text-left px-4 py-3.5 rounded-xl border text-sm transition flex items-center gap-3.5 ${
                         selected
-                          ? "bg-blue-50/80 border-blue-900 text-blue-950 font-semibold"
+                          ? "bg-blue-50/80 border-blue-950 text-blue-950 font-semibold"
                           : "bg-white border-slate-200 hover:border-slate-300 text-slate-700"
                       }`}
                     >
                       <span
                         className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-bold border shrink-0 transition ${
                           selected
-                            ? "bg-blue-900 border-blue-900 text-white"
+                            ? "bg-blue-950 border-blue-950 text-white"
                             : "bg-slate-50 border-slate-200 text-slate-600"
                         }`}
                       >
@@ -704,15 +833,29 @@ function StudentExamPortalInner() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-2">
-              <span className="hidden sm:inline text-[11px] text-slate-400">
-                Press <kbd className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 rounded text-slate-600">A–D</kbd> to select,{" "}
-                <kbd className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 rounded text-slate-600">Enter</kbd> to continue
-              </span>
+            <div className="flex items-center justify-between gap-3 pt-2">
+              {currentIndex > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => goToQuestionIndex(currentIndex - 1)}
+                  className="px-4 py-3 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" /> Previous
+                </button>
+              ) : (
+                <span className="hidden sm:inline text-[11px] text-slate-400">
+                  Press{" "}
+                  <kbd className="px-1.5 py-0.5 bg-slate-100 border border-slate-200 rounded text-slate-600">
+                    A–D
+                  </kbd>{" "}
+                  to select
+                </span>
+              )}
+
               <button
                 onClick={handleNext}
-                disabled={!answers[currentIndex] || submitting}
-                className="w-full sm:w-auto sm:ml-auto bg-blue-900 hover:bg-blue-800 disabled:opacity-40 text-white font-semibold px-6 py-3 rounded-xl text-sm flex items-center justify-center gap-2 transition"
+                disabled={submitting}
+                className="ml-auto bg-blue-950 hover:bg-blue-900 disabled:opacity-40 text-white font-semibold px-6 py-3 rounded-xl text-sm flex items-center justify-center gap-2 transition"
               >
                 {submitting
                   ? "Submitting..."
@@ -724,7 +867,7 @@ function StudentExamPortalInner() {
             </div>
           </div>
 
-          {/* Right Split-Screen Pane: Instructor Explanation (Only shown when clicked) */}
+          {/* Right Split-Screen Pane: Instructor Explanation (Hidden until clicked) */}
           {isSplitOpen && (
             <aside className="lg:col-span-5 bg-white border-2 border-amber-200 rounded-2xl p-6 shadow-xs flex flex-col justify-between space-y-4">
               <div className="space-y-3">
@@ -755,12 +898,44 @@ function StudentExamPortalInner() {
               </div>
 
               <p className="text-[11px] text-slate-400">
-                Instructor note from uploaded question bank • Automatically hides on next question
+                Instructor note from question bank • Automatically hides on next question
               </p>
             </aside>
           )}
         </div>
       </div>
+
+      {/* Unanswered Confirmation Modal */}
+      {showUnansweredConfirm && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-2xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-lg">
+            <h3 className="font-bold text-base text-slate-900">Submit Assessment?</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              You have <strong>{unansweredCount}</strong> unanswered question
+              {unansweredCount === 1 ? "" : "s"}. Jump to the first unanswered question or submit
+              anyway?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => {
+                  setShowUnansweredConfirm(false);
+                  const firstMissing = activeQuestions.findIndex((_, idx) => !answers[idx]);
+                  if (firstMissing >= 0) goToQuestionIndex(firstMissing);
+                }}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
+              >
+                Go to Unanswered
+              </button>
+              <button
+                onClick={executeFinalSubmit}
+                className="px-4 py-2 rounded-xl bg-blue-950 text-white text-xs font-semibold"
+              >
+                Submit Anyway
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
@@ -770,7 +945,7 @@ export default function StudentExamPortal() {
     <Suspense
       fallback={
         <div className="min-h-screen bg-slate-50 text-slate-500 flex items-center justify-center text-sm">
-          Loading assessment...
+          Loading Quiz @ Case...
         </div>
       }
     >

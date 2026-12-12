@@ -3,356 +3,216 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import * as XLSX from "xlsx";
-import { supabase, QuizRecord, QuestionItem } from "@/lib/supabase";
+import { QuizRecord, SubjectRecord, UserProfile } from "@/lib/supabase";
 import {
+  adminCreateUserAction,
+  adminDeleteSubjectAction,
+  adminDeleteUserAction,
+  adminUpdateUserAction,
   checkAdminSession,
-  logoutAdmin,
-  createQuizAction,
-  toggleQuizActiveAction,
-  toggleQuizRetakesAction,
-  toggleQuizExplanationAction,
   deleteQuizAction,
+  getAdminOverviewAction,
+  logoutAdmin,
 } from "../actions";
 import {
   BookOpen,
-  Plus,
+  Users,
+  GraduationCap,
+  UserPlus,
+  Pencil,
   Trash2,
-  Radio,
-  Upload,
-  CheckCircle2,
-  FileJson,
-  FileSpreadsheet,
-  Download,
-  Copy,
-  Check,
+  Search,
   LogOut,
-  Eye,
-  ChevronDown,
-  ChevronUp,
-  Power,
-  LayoutList,
-  RotateCcw,
-  Lightbulb,
+  X,
+  Radio,
+  FolderKanban,
+  CheckCircle2,
+  AlertCircle,
 } from "lucide-react";
 
-const SAMPLE_JSON = [
-  {
-    question: "Which data structure operates on a Last-In, First-Out (LIFO) principle?",
-    options: ["Queue", "Stack", "Linked List", "Hash Table"],
-    correctAnswer: "Stack",
-    explanation: "A Stack pushes and pops elements from the same top end.",
-  },
-  {
-    question: "What is the worst-case time complexity of Binary Search?",
-    options: ["O(1)", "O(log n)", "O(n)", "O(n log n)"],
-    correctAnswer: "O(log n)",
-    explanation: "Each comparison halves the remaining search interval.",
-  },
-];
-
-export default function AdminCommandCenter() {
+export default function SuperAdminConsole() {
   const router = useRouter();
-  const [loadingAuth, setLoadingAuth] = useState(true);
-  const [activeTab, setActiveTab] = useState<"manage" | "create">("manage");
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<"teachers" | "students" | "subjects">("teachers");
 
+  const [teachers, setTeachers] = useState<UserProfile[]>([]);
+  const [students, setStudents] = useState<UserProfile[]>([]);
+  const [subjects, setSubjects] = useState<SubjectRecord[]>([]);
   const [quizzes, setQuizzes] = useState<QuizRecord[]>([]);
-  const [attemptCounts, setAttemptCounts] = useState<Record<string, number>>({});
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const [title, setTitle] = useState("");
-  const [courseCode, setCourseCode] = useState("");
-  const [adminCode, setAdminCode] = useState("monitor2026");
-  const [questions, setQuestions] = useState<QuestionItem[]>([]);
-  const [fileName, setFileName] = useState("");
-  const [parseError, setParseError] = useState("");
-  const [showPreview, setShowPreview] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [bannerMsg, setBannerMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  const [formatTab, setFormatTab] = useState<"json" | "excel">("json");
-  const [copiedSample, setCopiedSample] = useState(false);
+  // Create User Modal State
+  const [createModalRole, setCreateModalRole] = useState<"teacher" | "student" | null>(null);
+  const [newName, setNewName] = useState("");
+  const [newEmail, setNewEmail] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [newDepartment, setNewDepartment] = useState("");
+  const [newEmployeeId, setNewEmployeeId] = useState("");
+  const [newRollNo, setNewRollNo] = useState("");
+  const [newUniversity, setNewUniversity] = useState("CASE Islamabad");
+  const [newPhone, setNewPhone] = useState("");
+  const [savingCreate, setSavingCreate] = useState(false);
 
-  const [questionCount, setQuestionCount] = useState<number>(30);
-  const [shuffleQuestions, setShuffleQuestions] = useState(true);
-  const [shuffleOptions, setShuffleOptions] = useState(true);
-  const [oneAtATime, setOneAtATime] = useState(true);
-  const [timerMinutes, setTimerMinutes] = useState<number>(20);
-  const [showReviewAfterSubmit, setShowReviewAfterSubmit] = useState(true);
-  const [trackTabSwitches, setTrackTabSwitches] = useState(true);
-  const [allowRetakes, setAllowRetakes] = useState(true);
-  const [allowExplanation, setAllowExplanation] = useState(false);
-  const [publishing, setPublishing] = useState(false);
+  // Edit User Modal State
+  const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editPassword, setEditPassword] = useState("");
+  const [editDepartment, setEditDepartment] = useState("");
+  const [editEmployeeId, setEditEmployeeId] = useState("");
+  const [editRollNo, setEditRollNo] = useState("");
+  const [editUniversity, setEditUniversity] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
 
-  const loadQuizzesAndCounts = async () => {
-    const [{ data: qData }, { data: aData }] = await Promise.all([
-      supabase.from("quizzes").select("*").order("created_at", { ascending: false }),
-      supabase.from("attempts").select("quiz_id"),
-    ]);
-
-    if (qData) setQuizzes(qData as QuizRecord[]);
-    if (aData) {
-      const counts: Record<string, number> = {};
-      aData.forEach((row: { quiz_id: string }) => {
-        counts[row.quiz_id] = (counts[row.quiz_id] || 0) + 1;
-      });
-      setAttemptCounts(counts);
+  const loadOverview = async () => {
+    const res = await getAdminOverviewAction();
+    if (!res.ok) {
+      router.replace("/");
+      return;
     }
+    setTeachers(res.teachers || []);
+    setStudents(res.students || []);
+    setSubjects(res.subjects || []);
+    setQuizzes(res.quizzes || []);
   };
 
   useEffect(() => {
-    async function verifyAdmin() {
-      const isAdmin = await checkAdminSession();
-      if (!isAdmin) {
+    async function init() {
+      const ok = await checkAdminSession();
+      if (!ok) {
         router.replace("/");
         return;
       }
-      await loadQuizzesAndCounts();
-      setLoadingAuth(false);
+      await loadOverview();
+      setLoading(false);
     }
-    verifyAdmin();
+    init();
   }, [router]);
 
-  const handleToggleActive = async (quiz: QuizRecord) => {
-    const nextState = !quiz.is_active;
-    setQuizzes((prev) => prev.map((q) => (q.id === quiz.id ? { ...q, is_active: nextState } : q)));
-    const res = await toggleQuizActiveAction(quiz.id, nextState);
-    if (!res.ok) {
-      alert(res.error || "Failed to update quiz status.");
-      await loadQuizzesAndCounts();
-    }
+  const openCreateModal = (role: "teacher" | "student") => {
+    setCreateModalRole(role);
+    setNewName("");
+    setNewEmail("");
+    setNewPassword("");
+    setNewDepartment("");
+    setNewEmployeeId("");
+    setNewRollNo("");
+    setNewUniversity("CASE Islamabad");
+    setNewPhone("");
+    setBannerMsg(null);
   };
 
-  const handleToggleRetakes = async (quiz: QuizRecord) => {
-    const nextRetake = !quiz.settings.allowRetakes;
-    setQuizzes((prev) =>
-      prev.map((q) =>
-        q.id === quiz.id ? { ...q, settings: { ...q.settings, allowRetakes: nextRetake } } : q
-      )
-    );
-    const res = await toggleQuizRetakesAction(quiz.id, quiz.settings, nextRetake);
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!createModalRole) return;
+    setSavingCreate(true);
+    setBannerMsg(null);
+
+    const res = await adminCreateUserAction({
+      role: createModalRole,
+      full_name: newName,
+      email: newEmail,
+      password: newPassword,
+      department: newDepartment,
+      employee_id: newEmployeeId,
+      roll_no: newRollNo,
+      university: newUniversity,
+      phone: newPhone,
+    });
+
+    setSavingCreate(false);
     if (!res.ok) {
-      alert(res.error || "Failed to update retake setting.");
-      await loadQuizzesAndCounts();
+      setBannerMsg({ type: "err", text: res.error || "Failed to create account." });
+      return;
     }
+
+    setCreateModalRole(null);
+    setBannerMsg({
+      type: "ok",
+      text: `${createModalRole === "teacher" ? "Faculty" : "Student"} account created successfully.`,
+    });
+    await loadOverview();
   };
 
-  const handleToggleExplanation = async (quiz: QuizRecord) => {
-    const nextExp = !quiz.settings.allowExplanation;
-    setQuizzes((prev) =>
-      prev.map((q) =>
-        q.id === quiz.id ? { ...q, settings: { ...q.settings, allowExplanation: nextExp } } : q
-      )
-    );
-    const res = await toggleQuizExplanationAction(quiz.id, quiz.settings, nextExp);
-    if (!res.ok) {
-      alert(res.error || "Failed to update explanation setting.");
-      await loadQuizzesAndCounts();
-    }
+  const openEditModal = (user: UserProfile) => {
+    setEditingUser(user);
+    setEditName(user.full_name);
+    setEditEmail(user.email);
+    setEditPassword("");
+    setEditDepartment(user.department || "");
+    setEditEmployeeId(user.employee_id || "");
+    setEditRollNo(user.roll_no || "");
+    setEditUniversity(user.university || "");
+    setEditPhone(user.phone || "");
+    setBannerMsg(null);
   };
 
-  const handleDeleteQuiz = async (quiz: QuizRecord) => {
+  const handleUpdateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    setSavingEdit(true);
+    setBannerMsg(null);
+
+    const res = await adminUpdateUserAction({
+      userId: editingUser.id,
+      full_name: editName,
+      email: editEmail,
+      password: editPassword || undefined,
+      department: editDepartment,
+      employee_id: editEmployeeId,
+      roll_no: editRollNo,
+      university: editUniversity,
+      phone: editPhone,
+    });
+
+    setSavingEdit(false);
+    if (!res.ok) {
+      setBannerMsg({ type: "err", text: res.error || "Failed to update user." });
+      return;
+    }
+
+    setEditingUser(null);
+    setBannerMsg({ type: "ok", text: "Account details updated." });
+    await loadOverview();
+  };
+
+  const handleDeleteUser = async (user: UserProfile) => {
+    const label = user.role === "teacher" ? "faculty member" : "student";
     const confirmed = window.confirm(
-      `Delete "${quiz.title}" permanently? All student attempts and scores for this quiz will also be deleted.`
+      `Permanently delete ${label} "${user.full_name}" (${user.email})? This removes their login and associated records.`
     );
     if (!confirmed) return;
 
-    setDeletingId(quiz.id);
+    const res = await adminDeleteUserAction(user.id);
+    if (!res.ok) {
+      setBannerMsg({ type: "err", text: res.error || "Delete failed." });
+      return;
+    }
+    setBannerMsg({ type: "ok", text: `Deleted ${user.full_name}.` });
+    await loadOverview();
+  };
+
+  const handleDeleteSubject = async (subj: SubjectRecord) => {
+    if (!window.confirm(`Delete subject "${subj.title}" and all its quizzes?`)) return;
+    const res = await adminDeleteSubjectAction(subj.id);
+    if (!res.ok) {
+      setBannerMsg({ type: "err", text: res.error || "Failed to delete subject." });
+      return;
+    }
+    await loadOverview();
+  };
+
+  const handleDeleteQuiz = async (quiz: QuizRecord) => {
+    if (!window.confirm(`Delete quiz "${quiz.title}" permanently?`)) return;
     const res = await deleteQuizAction(quiz.id);
-    setDeletingId(null);
-
     if (!res.ok) {
-      alert("Failed to delete quiz: " + (res.error || "Unknown error"));
+      setBannerMsg({ type: "err", text: res.error || "Failed to delete quiz." });
       return;
     }
-    setQuizzes((prev) => prev.filter((q) => q.id !== quiz.id));
-  };
-
-  const normalizeAnswer = (raw: string, options: string[]) => {
-    const trimmed = raw.trim();
-    const letterIndex: Record<string, number> = { A: 0, B: 1, C: 2, D: 3 };
-    const idx = letterIndex[trimmed.toUpperCase()];
-    if (idx !== undefined && options[idx]) return options[idx];
-    return trimmed;
-  };
-
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setFileName(file.name);
-    setParseError("");
-
-    const isJson = file.name.toLowerCase().endsWith(".json");
-
-    if (isJson) {
-      const reader = new FileReader();
-      reader.onload = (evt) => {
-        try {
-          const raw = JSON.parse(String(evt.target?.result || "[]"));
-          const list = Array.isArray(raw) ? raw : raw.questions;
-          if (!Array.isArray(list)) throw new Error("JSON must be an array of question objects.");
-
-          const parsed: QuestionItem[] = [];
-          for (const item of list) {
-            const qText = String(item.question || "").trim();
-            const opts = Array.isArray(item.options)
-              ? item.options.map((o: unknown) => String(o).trim()).filter(Boolean)
-              : [item.optionA, item.optionB, item.optionC, item.optionD]
-                  .map((o) => (o !== undefined ? String(o).trim() : ""))
-                  .filter(Boolean);
-            const rawAns = String(item.correctAnswer ?? item.answer ?? "").trim();
-            const rawExp = item.explanation ?? item.note ?? item.notes;
-
-            if (!qText || opts.length < 2 || !rawAns) continue;
-            parsed.push({
-              question: qText,
-              options: opts,
-              correctAnswer: normalizeAnswer(rawAns, opts),
-              explanation:
-                rawExp !== undefined && rawExp !== null && String(rawExp).trim() !== ""
-                  ? String(rawExp).trim()
-                  : undefined,
-            });
-          }
-
-          if (parsed.length === 0) throw new Error("No valid questions found in JSON file.");
-          setQuestions(parsed);
-          setQuestionCount(Math.min(30, parsed.length));
-        } catch (err: unknown) {
-          setQuestions([]);
-          setParseError(err instanceof Error ? err.message : "Invalid JSON file.");
-        }
-      };
-      reader.readAsText(file);
-    } else {
-      const reader = new FileReader();
-      reader.onload = (evt) => {
-        try {
-          const buffer = evt.target?.result;
-          const workbook = XLSX.read(buffer, { type: "array" });
-          const sheet = workbook.Sheets[workbook.SheetNames[0]];
-          const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1 });
-
-          const parsed: QuestionItem[] = [];
-          for (let i = 1; i < rows.length; i++) {
-            const row = rows[i];
-            if (!row || !row[0]) continue;
-
-            const qText = String(row[0]).trim();
-            const opts = [row[1], row[2], row[3], row[4]]
-              .map((cell) => (cell !== undefined && cell !== null ? String(cell).trim() : ""))
-              .filter(Boolean);
-            const rawCorrect = row[5] !== undefined && row[5] !== null ? String(row[5]).trim() : "";
-            const explanation = row[6] !== undefined && row[6] !== null ? String(row[6]).trim() : undefined;
-
-            if (opts.length < 2 || !rawCorrect) continue;
-            parsed.push({
-              question: qText,
-              options: opts,
-              correctAnswer: normalizeAnswer(rawCorrect, opts),
-              explanation: explanation || undefined,
-            });
-          }
-
-          if (parsed.length === 0) throw new Error("No valid rows found in spreadsheet.");
-          setQuestions(parsed);
-          setQuestionCount(Math.min(30, parsed.length));
-        } catch (err: unknown) {
-          setQuestions([]);
-          setParseError(err instanceof Error ? err.message : "Failed to parse spreadsheet.");
-        }
-      };
-      reader.readAsArrayBuffer(file);
-    }
-  };
-
-  const downloadTemplate = (type: "json" | "xlsx") => {
-    if (type === "json") {
-      const blob = new Blob([JSON.stringify(SAMPLE_JSON, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "quiz_template.json";
-      a.click();
-      URL.revokeObjectURL(url);
-    } else {
-      const ws = XLSX.utils.aoa_to_sheet([
-        ["Question", "Option A", "Option B", "Option C", "Option D", "Correct Answer", "Note / Explanation"],
-        [
-          "Which data structure operates on a LIFO principle?",
-          "Queue",
-          "Stack",
-          "Linked List",
-          "Hash Table",
-          "Stack",
-          "Stacks push and pop elements from the top.",
-        ],
-        [
-          "What is the worst-case time complexity of Binary Search?",
-          "O(1)",
-          "O(log n)",
-          "O(n)",
-          "O(n log n)",
-          "B",
-          "Binary search halves the search space on each step.",
-        ],
-      ]);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Questions");
-      XLSX.writeFile(wb, "quiz_template.xlsx");
-    }
-  };
-
-  const handlePublishQuiz = async () => {
-    if (questions.length === 0) {
-      setParseError("Please upload a valid JSON, Excel, or CSV question file.");
-      return;
-    }
-    if (!title.trim()) {
-      setParseError("Please enter a Quiz Title.");
-      return;
-    }
-
-    setPublishing(true);
-    setParseError("");
-
-    const res = await createQuizAction({
-      title: title.trim(),
-      course_code: courseCode.trim().toUpperCase(),
-      admin_code: adminCode.trim() || "monitor2026",
-      questions,
-      settings: {
-        questionCount: Math.min(Math.max(1, questionCount), questions.length),
-        shuffleQuestions,
-        shuffleOptions,
-        oneAtATime,
-        timerMinutes: Math.max(0, timerMinutes),
-        showReviewAfterSubmit,
-        trackTabSwitches,
-        allowRetakes,
-        allowExplanation,
-      },
-    });
-
-    setPublishing(false);
-    if (!res.ok) {
-      setParseError(res.error || "Failed to publish quiz.");
-      return;
-    }
-
-    setTitle("");
-    setCourseCode("");
-    setQuestions([]);
-    setFileName("");
-    await loadQuizzesAndCounts();
-    setActiveTab("manage");
-  };
-
-  const copyQuizLink = (quizId: string) => {
-    const url = `${window.location.origin}/quiz/${quizId}`;
-    navigator.clipboard.writeText(url);
-    setCopiedId(quizId);
-    setTimeout(() => setCopiedId(null), 2000);
+    await loadOverview();
   };
 
   const handleLogout = async () => {
@@ -360,28 +220,46 @@ export default function AdminCommandCenter() {
     router.replace("/");
   };
 
-  if (loadingAuth) {
+  if (loading) {
     return (
       <div className="min-h-screen bg-slate-50 text-slate-500 flex items-center justify-center text-sm">
-        Verifying faculty access...
+        Loading Super Admin Console...
       </div>
     );
   }
 
-  const notesCount = questions.filter((q) => Boolean(q.explanation)).length;
+  const qLower = searchQuery.trim().toLowerCase();
+  const filteredTeachers = teachers.filter(
+    (t) =>
+      !qLower ||
+      t.full_name.toLowerCase().includes(qLower) ||
+      t.email.toLowerCase().includes(qLower) ||
+      (t.department || "").toLowerCase().includes(qLower) ||
+      (t.employee_id || "").toLowerCase().includes(qLower)
+  );
+
+  const filteredStudents = students.filter(
+    (s) =>
+      !qLower ||
+      s.full_name.toLowerCase().includes(qLower) ||
+      s.email.toLowerCase().includes(qLower) ||
+      (s.roll_no || "").toLowerCase().includes(qLower) ||
+      (s.university || "").toLowerCase().includes(qLower)
+  );
 
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900">
+      {/* Top Navbar */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-blue-900 text-white flex items-center justify-center">
+            <div className="w-8 h-8 rounded-lg bg-blue-950 text-white flex items-center justify-center">
               <BookOpen className="w-4 h-4" />
             </div>
             <div>
               <span className="font-bold text-slate-900 tracking-tight">Quiz @ Case</span>
               <span className="ml-2 text-[11px] font-semibold uppercase tracking-wider bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded">
-                Admin Console
+                System Administration
               </span>
             </div>
           </div>
@@ -395,80 +273,180 @@ export default function AdminCommandCenter() {
         </div>
       </header>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">Assessment Management</h1>
-            <p className="text-xs text-slate-500 mt-0.5">
-              All quizzes and student records persist indefinitely until deleted.
-            </p>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+        {/* Metrics Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <div className="text-xs text-slate-500">Faculty Accounts</div>
+            <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{teachers.length}</div>
           </div>
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <div className="text-xs text-slate-500">Registered Students</div>
+            <div className="text-2xl font-bold text-blue-950 mt-1 tabular-nums">{students.length}</div>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <div className="text-xs text-slate-500">Active Subjects</div>
+            <div className="text-2xl font-bold text-emerald-700 mt-1 tabular-nums">{subjects.length}</div>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <div className="text-xs text-slate-500">Total Assessments</div>
+            <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">{quizzes.length}</div>
+          </div>
+        </div>
 
-          <div className="flex bg-white p-1 rounded-xl border border-slate-200 self-start">
+        {bannerMsg && (
+          <div
+            className={`flex items-center justify-between text-xs px-4 py-3 rounded-xl border ${
+              bannerMsg.type === "ok"
+                ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                : "bg-rose-50 border-rose-200 text-rose-700"
+            }`}
+          >
+            <span className="flex items-center gap-2 font-medium">
+              {bannerMsg.type === "ok" ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              )}
+              {bannerMsg.text}
+            </span>
+            <button onClick={() => setBannerMsg(null)} className="underline font-semibold ml-4">
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Controls Bar */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex flex-wrap bg-white p-1 rounded-xl border border-slate-200 self-start">
             <button
-              onClick={() => setActiveTab("manage")}
+              onClick={() => {
+                setActiveTab("teachers");
+                setSearchQuery("");
+              }}
               className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition ${
-                activeTab === "manage"
-                  ? "bg-blue-900 text-white"
+                activeTab === "teachers"
+                  ? "bg-blue-950 text-white"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              <LayoutList className="w-3.5 h-3.5" /> All Quizzes ({quizzes.length})
+              <Users className="w-3.5 h-3.5" /> Faculty ({teachers.length})
             </button>
             <button
-              onClick={() => setActiveTab("create")}
-              className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition ${ activeTab === "create" ? "bg-blue-900 text-white" : "text-slate-600 hover:text-slate-900" }`} > <Plus className="w-3.5 h-3.5" /> Create New Quiz </button> </div> </div>  {activeTab === "manage" ? ( <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden"> {quizzes.length === 0 ? ( <div className="p-14 text-center space-y-3"> <p className="text-slate-600 font-medium text-sm">No quizzes created yet.</p> <button onClick={() => setActiveTab("create")} className="bg-blue-900 hover:bg-blue-800 text-white text-xs font-semibold px-4 py-2.5 rounded-xl inline-flex items-center gap-1.5" > <Plus className="w-4 h-4" /> Create Your First Quiz </button> </div> ) : ( <div className="overflow-x-auto"> <table className="w-full text-left text-xs"> <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200"> <tr> <th className="py-3.5 px-4">Course &amp; Quiz Title</th> <th className="py-3.5 px-4">Pool / Exam</th> <th className="py-3.5 px-4">Attempts</th> <th className="py-3.5 px-4">Access, Retakes &amp; Notes</th> <th className="py-3.5 px-4 text-right">Controls</th> </tr> </thead> <tbody className="divide-y divide-slate-100"> {quizzes.map((q) => ( <tr key={q.id} className="hover:bg-slate-50/70 transition"> <td className="py-4 px-4"> <div className="flex items-center gap-2"> {q.course_code && ( <span className="font-mono font-semibold text-blue-900 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded text-[11px]"> {q.course_code} </span> )} <span className="font-bold text-slate-900 text-sm">{q.title}</span> </div> <div className="text-[11px] text-slate-400 mt-1"> Created {new Date(q.created_at).toLocaleDateString()} • Invigilator Passcode:{" "} <span className="font-mono text-slate-600">{q.admin_code}</span> </div> </td>  <td className="py-4 px-4 text-slate-600 tabular-nums"> {q.settings.questionCount} of {q.questions.length} Qs <div className="text-[11px] text-slate-400"> {q.settings.timerMinutes > 0 ? `${q.settings.timerMinutes} mins` : "Untimed"}
-                          </div>
+              onClick={() => {
+                setActiveTab("students");
+                setSearchQuery("");
+              }}
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+                activeTab === "students"
+                  ? "bg-blue-950 text-white"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <GraduationCap className="w-3.5 h-3.5" /> Students ({students.length})
+            </button>
+            <button
+              onClick={() => {
+                setActiveTab("subjects");
+                setSearchQuery("");
+              }}
+              className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+                activeTab === "subjects"
+                  ? "bg-blue-950 text-white"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <FolderKanban className="w-3.5 h-3.5" /> Subjects &amp; Quizzes
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {activeTab !== "subjects" && (
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  placeholder={`Search ${activeTab}...`}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="pl-8 pr-3 py-2 bg-white border border-slate-200 focus:border-blue-900 focus:outline-none rounded-xl text-xs w-56"
+                />
+              </div>
+            )}
+
+            {activeTab === "teachers" && (
+              <button
+                onClick={() => openCreateModal("teacher")}
+                className="bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl flex items-center gap-1.5 transition"
+              >
+                <UserPlus className="w-3.5 h-3.5" /> Add Faculty Account
+              </button>
+            )}
+
+            {activeTab === "students" && (
+              <button
+                onClick={() => openCreateModal("student")}
+                className="bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl flex items-center gap-1.5 transition"
+              >
+                <UserPlus className="w-3.5 h-3.5" /> Add Student Account
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* TAB 1: FACULTY DIRECTORY */}
+        {activeTab === "teachers" && (
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            {filteredTeachers.length === 0 ? (
+              <div className="p-12 text-center space-y-3">
+                <p className="text-sm font-medium text-slate-600">No faculty accounts found.</p>
+                <button
+                  onClick={() => openCreateModal("teacher")}
+                  className="bg-blue-950 text-white text-xs font-semibold px-4 py-2.5 rounded-xl inline-flex items-center gap-1.5"
+                >
+                  <UserPlus className="w-3.5 h-3.5" /> Create First Teacher Account
+                </button>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                    <tr>
+                      <th className="py-3.5 px-4">Faculty Name</th>
+                      <th className="py-3.5 px-4">Email</th>
+                      <th className="py-3.5 px-4">Department / ID</th>
+                      <th className="py-3.5 px-4">Phone</th>
+                      <th className="py-3.5 px-4">Created</th>
+                      <th className="py-3.5 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredTeachers.map((t) => (
+                      <tr key={t.id} className="hover:bg-slate-50/70">
+                        <td className="py-3.5 px-4 font-bold text-slate-900">{t.full_name}</td>
+                        <td className="py-3.5 px-4 font-mono text-slate-700">{t.email}</td>
+                        <td className="py-3.5 px-4 text-slate-600">
+                          {t.department || "—"}
+                          {t.employee_id ? ` • ${t.employee_id}` : ""}
                         </td>
-
-                        <td className="py-4 px-4 font-bold text-slate-900 text-sm tabular-nums">
-                          {attemptCounts[q.id] || 0}
+                        <td className="py-3.5 px-4 text-slate-600">{t.phone || "—"}</td>
+                        <td className="py-3.5 px-4 text-slate-400">
+                          {new Date(t.created_at).toLocaleDateString()}
                         </td>
-
-                        <td className="py-4 px-4">
-                          <div className="flex flex-wrap items-center gap-1.5">
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center justify-end gap-2">
                             <button
-                              onClick={() => handleToggleActive(q)}
-                              title="Click to toggle Open / Closed"
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-semibold border transition ${
-                                q.is_active
-                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
-                                  : "bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200"
-                              }`}
+                              onClick={() => openEditModal(t)}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium flex items-center gap-1"
                             >
-                              <Power className="w-3 h-3" />
-                              {q.is_active ? "Open" : "Closed"}
+                              <Pencil className="w-3 h-3" /> Edit
                             </button>
-
                             <button
-                              onClick={() => handleToggleRetakes(q)}
-                              title="Click to allow or disallow student retakes"
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-semibold border transition ${
-                                q.settings.allowRetakes
-                                  ? "bg-blue-50 text-blue-900 border-blue-200 hover:bg-blue-100"
-                                  : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
-                              }`}
+                              onClick={() => handleDeleteUser(t)}
+                              className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"
+                              title="Delete Teacher Account"
                             >
-                              <RotateCcw className="w-3 h-3" />
-                              {q.settings.allowRetakes ? "Retakes: On" : "Retakes: Off"}
-                            </button>
-
-                            <button
-                              onClick={() => handleToggleExplanation(q)}
-                              title="Click to allow or hide split-panel explanations during exam"
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full font-semibold border transition ${ q.settings.allowExplanation ? "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100" : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100" }`} > <Lightbulb className="w-3 h-3" /> {q.settings.allowExplanation ? "Notes: On" : "Notes: Off"} </button> </div> </td>  <td className="py-4 px-4"> <div className="flex items-center justify-end gap-2"> <button onClick={() => copyQuizLink(q.id)} className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium flex items-center gap-1 transition" > {copiedId === q.id ? ( <> <Check className="w-3.5 h-3.5 text-emerald-600" /> Copied </> ) : ( <> <Copy className="w-3.5 h-3.5" /> Link </> )} </button>  <Link href={`/admin/${q.id}`}
-                              className="px-3 py-1.5 rounded-lg bg-blue-900 hover:bg-blue-800 text-white font-semibold flex items-center gap-1.5 transition"
-                            >
-                              <Radio className="w-3.5 h-3.5" /> Live Monitor
-                            </Link>
-
-                            <button
-                              onClick={() => handleDeleteQuiz(q)}
-                              disabled={deletingId === q.id}
-                              title="Delete Quiz Permanently"
-                              className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 disabled:opacity-40 transition"
-                            >
-                              <Trash2 className="w-4 h-4" />
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         </td>
@@ -479,290 +457,453 @@ export default function AdminCommandCenter() {
               </div>
             )}
           </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-7 space-y-6">
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
-                <div className="flex items-center justify-between">
-                  <h2 className="font-bold text-base text-slate-900">1. Import Question Bank</h2>
-                  <span className="text-xs text-slate-500">JSON, Excel (.xlsx), or CSV</span>
-                </div>
+        )}
 
-                <label className="group flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-blue-900 bg-slate-50/70 hover:bg-blue-50/30 rounded-xl p-8 cursor-pointer transition">
-                  <div className="w-11 h-11 rounded-full bg-white border border-slate-200 flex items-center justify-center mb-3">
-                    <Upload className="w-5 h-5 text-blue-900" />
-                  </div>
-                  <span className="font-semibold text-sm text-slate-800">
-                    {fileName ? fileName : "Click to upload .json, .xlsx, or .csv"}
-                  </span>
-                  <span className="text-xs text-slate-500 mt-1">
-                    Last column (Col G / notes) is imported as the answer explanation
-                  </span>
-                  <input
-                    type="file"
-                    accept=".json,.xlsx,.xls,.csv"
-                    onChange={handleFileUpload}
-                    className="hidden"
-                  />
-                </label>
-
-                {parseError && (
-                  <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 px-4 py-3 rounded-xl">
-                    {parseError}
-                  </div>
-                )}
-
-                {questions.length > 0 && (
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between bg-emerald-50 border border-emerald-200 px-4 py-3 rounded-xl">
-                      <div className="flex items-center gap-2 text-emerald-800 text-xs font-semibold">
-                        <CheckCircle2 className="w-4 h-4 shrink-0" />
-                        <span>
-                          {questions.length} questions parsed ({notesCount} with explanation notes)
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setShowPreview(!showPreview)}
-                        className="text-xs font-semibold text-emerald-800 hover:underline flex items-center gap-1"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        {showPreview ? "Hide" : "Preview"}
-                        {showPreview ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                      </button>
-                    </div>
-
-                    {showPreview && (
-                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3 max-h-60 overflow-y-auto text-xs">
-                        {questions.slice(0, 5).map((q, idx) => (
-                          <div key={idx} className="border-b border-slate-200 pb-2.5 last:border-none last:pb-0">
-                            <p className="font-semibold text-slate-900">
-                              {idx + 1}. {q.question}
-                            </p>
-                            <p className="text-emerald-700 mt-1">Correct: {q.correctAnswer}</p>
-                            {q.explanation && (
-                              <p className="text-slate-500 mt-0.5">Note: {q.explanation}</p>
-                            )}
+        {/* TAB 2: ALL STUDENTS DIRECTORY */}
+        {activeTab === "students" && (
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            {filteredStudents.length === 0 ? (
+              <div className="p-12 text-center text-sm text-slate-500">
+                No registered students match your filter.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                    <tr>
+                      <th className="py-3.5 px-4">Student Name</th>
+                      <th className="py-3.5 px-4">Roll No</th>
+                      <th className="py-3.5 px-4">Email</th>
+                      <th className="py-3.5 px-4">University</th>
+                      <th className="py-3.5 px-4">Joined</th>
+                      <th className="py-3.5 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredStudents.map((s) => (
+                      <tr key={s.id} className="hover:bg-slate-50/70">
+                        <td className="py-3.5 px-4 font-bold text-slate-900">{s.full_name}</td>
+                        <td className="py-3.5 px-4 font-mono font-semibold text-blue-950">
+                          {s.roll_no || "—"}
+                        </td>
+                        <td className="py-3.5 px-4 font-mono text-slate-700">{s.email}</td>
+                        <td className="py-3.5 px-4 text-slate-600">{s.university || "—"}</td>
+                        <td className="py-3.5 px-4 text-slate-400">
+                          {new Date(s.created_at).toLocaleDateString()}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              onClick={() => openEditModal(s)}
+                              className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 font-medium flex items-center gap-1"
+                            >
+                              <Pencil className="w-3 h-3" /> Edit
+                            </button>
+                            <button
+                              onClick={() => handleDeleteUser(s)}
+                              className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"
+                              title="Delete Student Account"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
+            )}
+          </div>
+        )}
 
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-bold text-sm text-slate-900">Accepted File Formats &amp; Templates</h3>
-                  <div className="flex bg-slate-100 p-1 rounded-lg border border-slate-200 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setFormatTab("json")}
-                      className={`flex items-center gap-1.5 px-3 py-1 rounded-md transition ${
-                        formatTab === "json"
-                          ? "bg-white text-slate-900 font-semibold shadow-2xs"
-                          : "text-slate-600"
-                      }`}
-                    >
-                      <FileJson className="w-3.5 h-3.5" /> JSON
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFormatTab("excel")}
-                      className={`flex items-center gap-1.5 px-3 py-1 rounded-md transition ${
-                        formatTab === "excel"
-                          ? "bg-white text-slate-900 font-semibold shadow-2xs"
-                          : "text-slate-600"
-                      }`}
-                    >
-                      <FileSpreadsheet className="w-3.5 h-3.5" /> Excel / CSV
-                    </button>
-                  </div>
+        {/* TAB 3: GLOBAL SUBJECTS & QUIZZES OVERSIGHT */}
+        {activeTab === "subjects" && (
+          <div className="space-y-6">
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50">
+                <h2 className="font-bold text-xs uppercase tracking-wider text-slate-600">
+                  All Subjects ({subjects.length})
+                </h2>
+              </div>
+              {subjects.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500">No subjects created yet.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50/60 text-slate-500 border-b border-slate-200">
+                      <tr>
+                        <th className="py-3 px-4">Course &amp; Title</th>
+                        <th className="py-3 px-4">Instructor</th>
+                        <th className="py-3 px-4">Enrolled</th>
+                        <th className="py-3 px-4">Quizzes</th>
+                        <th className="py-3 px-4 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {subjects.map((sub) => (
+                        <tr key={sub.id} className="hover:bg-slate-50/60">
+                          <td className="py-3.5 px-4">
+                            <span className="font-mono font-semibold text-blue-950 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded mr-2">
+                              {sub.course_code || "SUBJ"}
+                            </span>
+                            <span className="font-bold text-slate-900">{sub.title}</span>
+                          </td>
+                          <td className="py-3.5 px-4 text-slate-700">{sub.teacher_name}</td>
+                          <td className="py-3.5 px-4 tabular-nums font-semibold">
+                            {sub.enrolled_count ?? 0}
+                          </td>
+                          <td className="py-3.5 px-4 tabular-nums">{sub.quiz_count ?? 0}</td>
+                          <td className="py-3.5 px-4 text-right">
+                            <button
+                              onClick={() => handleDeleteSubject(sub)}
+                              className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-
-                {formatTab === "json" ? (
-                  <div className="space-y-3">
-                    <div className="relative">
-                      <pre className="bg-slate-900 text-slate-100 rounded-xl p-4 text-xs overflow-x-auto leading-relaxed">
-                        {JSON.stringify(SAMPLE_JSON, null, 2)}
-                      </pre>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard.writeText(JSON.stringify(SAMPLE_JSON, null, 2));
-                          setCopiedSample(true);
-                          setTimeout(() => setCopiedSample(false), 2000);
-                        }}
-                        className="absolute top-3 right-3 bg-slate-800 hover:bg-slate-700 text-white px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-1"
-                      >
-                        {copiedSample ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                        {copiedSample ? "Copied" : "Copy"}
-                      </button>
-                    </div>
-                    <div className="flex items-center justify-between text-xs text-slate-500">
-                      <span>Supports &quot;explanation&quot; or &quot;note&quot; key per question.</span>
-                      <button
-                        type="button"
-                        onClick={() => downloadTemplate("json")}
-                        className="text-blue-900 font-semibold hover:underline flex items-center gap-1"
-                      >
-                        <Download className="w-3.5 h-3.5" /> Download .json
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
-                          <tr>
-                            <th className="p-2.5">Col A: Question</th>
-                            <th className="p-2.5">Col B–E: Options</th>
-                            <th className="p-2.5">Col F: Answer</th>
-                            <th className="p-2.5">Col G: Note / Explanation</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100 text-slate-700">
-                          <tr>
-                            <td className="p-2.5">LIFO structure?</td>
-                            <td className="p-2.5">Queue | Stack | List | Tree</td>
-                            <td className="p-2.5 font-semibold text-emerald-700">Stack</td>
-                            <td className="p-2.5 text-slate-500">Pushes/pops from top</td>
-                          </tr>
-                          <tr>
-                            <td className="p-2.5">Binary search?</td>
-                            <td className="p-2.5">O(1) | O(log n) | O(n) | O(n²)</td>
-                            <td className="p-2.5 font-semibold text-emerald-700">B</td>
-                            <td className="p-2.5 text-slate-500">Halves space each step</td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                    <div className="flex items-center justify-between text-xs text-slate-500">
-                      <span>Header row 1 is skipped automatically.</span>
-                      <button
-                        type="button"
-                        onClick={() => downloadTemplate("xlsx")}
-                        className="text-blue-900 font-semibold hover:underline flex items-center gap-1"
-                      >
-                        <Download className="w-3.5 h-3.5" /> Download .xlsx
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
+              )}
             </div>
 
-            <div className="lg:col-span-5">
-              <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
-                <h2 className="font-bold text-base text-slate-900">2. Assessment Configuration</h2>
-
-                <div className="space-y-3.5">
-                  <div className="grid grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Course Code</label>
-                      <input
-                        placeholder="CS-301"
-                        value={courseCode}
-                        onChange={(e) => setCourseCode(e.target.value)}
-                        className="w-full bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3 py-2 text-sm uppercase"
-                      />
-                    </div>
-                    <div className="col-span-2">
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Quiz Title <span className="text-rose-600">*</span>
-                      </label>
-                      <input
-                        placeholder="Midterm Exam — Section A"
-                        value={title}
-                        onChange={(e) => setTitle(e.target.value)}
-                        className="w-full bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3 py-2 text-sm"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      TA / Invigilator Passcode (For Shared Monitor Link)
-                    </label>
-                    <input
-                      value={adminCode}
-                      onChange={(e) => setAdminCode(e.target.value)}
-                      className="w-full bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3.5 py-2 text-sm"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Questions / Student
-                      </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={questions.length || 500}
-                        value={questionCount}
-                        onChange={(e) => setQuestionCount(Number(e.target.value))}
-                        className="w-full bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3.5 py-2 text-sm tabular-nums"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">
-                        Timer (Mins, 0=Off)
-                      </label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={timerMinutes}
-                        onChange={(e) => setTimerMinutes(Number(e.target.value))}
-                        className="w-full bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3.5 py-2 text-sm tabular-nums"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-2 pt-1">
-                  {[
-                    { label: "One question at a time (Focus Mode)", state: oneAtATime, setter: setOneAtATime },
-                    { label: "Randomize question order per student", state: shuffleQuestions, setter: setShuffleQuestions },
-                    { label: "Randomize A/B/C/D option order", state: shuffleOptions, setter: setShuffleOptions },
-                    { label: "Detect browser tab switches", state: trackTabSwitches, setter: setTrackTabSwitches },
-                    { label: "Show answer key review on submit", state: showReviewAfterSubmit, setter: setShowReviewAfterSubmit },
-                    { label: "Allow students to retake quiz", state: allowRetakes, setter: setAllowRetakes },
-                    {
-                      label: "Allow question explanations (Split-panel from Notes)",
-                      state: allowExplanation,
-                      setter: setAllowExplanation,
-                    },
-                  ].map((rule, idx) => (
-                    <label
-                      key={idx}
-                      className="flex items-center justify-between bg-slate-50 border border-slate-200 px-3.5 py-2.5 rounded-xl cursor-pointer text-xs"
-                    >
-                      <span className="text-slate-700 font-medium">{rule.label}</span>
-                      <input
-                        type="checkbox"
-                        checked={rule.state}
-                        onChange={(e) => rule.setter(e.target.checked)}
-                        className="accent-blue-900 w-4 h-4"
-                      />
-                    </label>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handlePublishQuiz}
-                  disabled={publishing || questions.length === 0}
-                  className="w-full bg-blue-900 hover:bg-blue-800 disabled:opacity-40 text-white font-semibold py-3 rounded-xl text-sm transition"
-                >
-                  {publishing ? "Publishing Assessment..." : "Publish to Student Portal"}
-                </button>
+            <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 bg-slate-50">
+                <h2 className="font-bold text-xs uppercase tracking-wider text-slate-600">
+                  All Assessments ({quizzes.length})
+                </h2>
               </div>
+              {quizzes.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500">No assessments created yet.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50/60 text-slate-500 border-b border-slate-200">
+                      <tr>
+                        <th className="py-3 px-4">Quiz Title</th>
+                        <th className="py-3 px-4">Pool / Exam</th>
+                        <th className="py-3 px-4">Attempts</th>
+                        <th className="py-3 px-4">Status</th>
+                        <th className="py-3 px-4 text-right">Controls</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {quizzes.map((q) => (
+                        <tr key={q.id} className="hover:bg-slate-50/60">
+                          <td className="py-3.5 px-4 font-bold text-slate-900">{q.title}</td>
+                          <td className="py-3.5 px-4 tabular-nums text-slate-600">
+                            {q.settings.questionCount} of {q.question_pool_size ?? 0} Qs
+                          </td>
+                          <td className="py-3.5 px-4 tabular-nums font-bold">
+                            {q.attempt_count ?? 0}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <span
+                              className={`px-2 py-0.5 rounded-full font-semibold ${
+                                q.is_active
+                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                  : "bg-slate-100 text-slate-600"
+                              }`}
+                            >
+                              {q.is_active ? "Open" : "Closed"}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div className="flex items-center justify-end gap-2">
+                              <Link
+                                href={`/admin/${q.id}`}
+                                className="px-2.5 py-1.5 rounded-lg bg-blue-950 text-white font-semibold flex items-center gap-1"
+                              >
+                                <Radio className="w-3 h-3" /> Monitor
+                              </Link>
+                              <button
+                                onClick={() => handleDeleteQuiz(q)}
+                                className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         )}
       </div>
+
+      {/* CREATE USER MODAL */}
+      {createModalRole && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-2xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 space-y-5 shadow-lg">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-bold text-base text-slate-900">
+                {createModalRole === "teacher" ? "Create Faculty Account" : "Create Student Account"}
+              </h3>
+              <button
+                onClick={() => setCreateModalRole(null)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateUser} className="space-y-3.5 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Full Name <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  required
+                  placeholder={createModalRole === "teacher" ? "Dr. Ayesha Khan" : "Bilal Ahmed"}
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3.5 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Email Address <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="user@case.edu.pk"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3.5 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Initial Password <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  placeholder="Minimum 6 characters"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3.5 py-2 text-sm"
+                />
+              </div>
+
+              {createModalRole === "teacher" ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Department (Optional)
+                    </label>
+                    <input
+                      placeholder="Computer Science"
+                      value={newDepartment}
+                      onChange={(e) => setNewDepartment(e.target.value)}
+                      className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Faculty ID (Optional)
+                    </label>
+                    <input
+                      placeholder="FAC-104"
+                      value={newEmployeeId}
+                      onChange={(e) => setNewEmployeeId(e.target.value)}
+                      className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      Roll Number (Optional)
+                    </label>
+                    <input
+                      placeholder="23-CS-012"
+                      value={newRollNo}
+                      onChange={(e) => setNewRollNo(e.target.value)}
+                      className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3 py-2 text-sm uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">
+                      University (Optional)
+                    </label>
+                    <input
+                      placeholder="CASE Islamabad"
+                      value={newUniversity}
+                      onChange={(e) => setNewUniversity(e.target.value)}
+                      className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Phone (Optional)</label>
+                <input
+                  placeholder="+92 300 0000000"
+                  value={newPhone}
+                  onChange={(e) => setNewPhone(e.target.value)}
+                  className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3.5 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCreateModalRole(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingCreate}
+                  className="px-5 py-2 rounded-xl bg-blue-950 hover:bg-blue-900 disabled:opacity-40 text-white font-semibold"
+                >
+                  {savingCreate ? "Creating..." : "Create Account"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT USER MODAL */}
+      {editingUser && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-2xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 space-y-5 shadow-lg">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-bold text-base text-slate-900">
+                Edit {editingUser.role === "teacher" ? "Faculty" : "Student"} Account
+              </h3>
+              <button
+                onClick={() => setEditingUser(null)}
+                className="p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateUser} className="space-y-3.5 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Full Name <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3.5 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Email Address <span className="text-rose-600">*</span>
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                  className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3.5 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Reset Password (Leave blank to keep unchanged)
+                </label>
+                <input
+                  type="password"
+                  placeholder="Enter new password (min 6 chars)"
+                  value={editPassword}
+                  onChange={(e) => setEditPassword(e.target.value)}
+                  className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3.5 py-2 text-sm"
+                />
+              </div>
+
+              {editingUser.role === "teacher" ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Department</label>
+                    <input
+                      value={editDepartment}
+                      onChange={(e) => setEditDepartment(e.target.value)}
+                      className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Faculty ID</label>
+                    <input
+                      value={editEmployeeId}
+                      onChange={(e) => setEditEmployeeId(e.target.value)}
+                      className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">Roll Number</label>
+                    <input
+                      value={editRollNo}
+                      onChange={(e) => setEditRollNo(e.target.value)}
+                      className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3 py-2 text-sm uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-slate-700 mb-1">University</label>
+                    <input
+                      value={editUniversity}
+                      onChange={(e) => setEditUniversity(e.target.value)}
+                      className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Phone</label>
+                <input
+                  value={editPhone}
+                  onChange={(e) => setEditPhone(e.target.value)}
+                  className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3.5 py-2 text-sm"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingUser(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEdit}
+                  className="px-5 py-2 rounded-xl bg-blue-950 hover:bg-blue-900 disabled:opacity-40 text-white font-semibold"
+                >
+                  {savingEdit ? "Saving..." : "Save Changes"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
