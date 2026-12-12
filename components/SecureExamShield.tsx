@@ -5,8 +5,8 @@ import { ShieldAlert } from "lucide-react";
 
 interface SecureExamShieldProps {
   active: boolean;
-  studentName: string;
-  rollNo: string;
+  studentName?: string;
+  rollNo?: string;
   requireFullscreen?: boolean;
   enableBlurShield?: boolean;
   onSilentViolation: (reason: string) => void;
@@ -15,8 +15,6 @@ interface SecureExamShieldProps {
 
 export function SecureExamShield({
   active,
-  studentName,
-  rollNo,
   requireFullscreen = false,
   enableBlurShield = true,
   onSilentViolation,
@@ -24,7 +22,6 @@ export function SecureExamShield({
 }: SecureExamShieldProps) {
   const [isBlurred, setIsBlurred] = useState(false);
   const [needsFullscreen, setNeedsFullscreen] = useState(false);
-  const [clockText, setClockText] = useState("");
 
   const lastViolationAtRef = useRef<number>(0);
   const initialWidthRef = useRef<number>(0);
@@ -33,15 +30,6 @@ export function SecureExamShield({
   useEffect(() => {
     violationCbRef.current = onSilentViolation;
   }, [onSilentViolation]);
-
-  // Live timestamp for dynamic anti-leak watermark
-  useEffect(() => {
-    if (!active) return;
-    const updateClock = () => setClockText(new Date().toLocaleTimeString());
-    updateClock();
-    const timer = setInterval(updateClock, 1000);
-    return () => clearInterval(timer);
-  }, [active]);
 
   useEffect(() => {
     if (!active) {
@@ -189,38 +177,12 @@ export function SecureExamShield({
 
   if (!active) return <>{children}</>;
 
-  const watermarkStamp = `${rollNo} • ${studentName} • ${clockText}`;
   const maskContent = (enableBlurShield && isBlurred) || (requireFullscreen && needsFullscreen);
 
   return (
     <div className="relative select-none print:hidden" style={{ WebkitTouchCallout: "none" }}>
       {/* Block browser Print / Save-as-PDF */}
       <style>{`@media print { body { display: none !important; } }`}</style>
-
-      {/* Subtle high-frequency moiré interference grid against phone cameras */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-30 opacity-[0.035]"
-        style={{
-          backgroundImage:
-            "repeating-linear-gradient(0deg, #0f172a 0px, #0f172a 1px, transparent 1px, transparent 3px), repeating-linear-gradient(90deg, #0f172a 0px, #0f172a 1px, transparent 1px, transparent 3px)",
-        }}
-      />
-
-      {/* Dynamic diagonal student Roll No + timestamp watermark */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-30 overflow-hidden flex flex-wrap items-center justify-around gap-12 opacity-[0.055] -rotate-12 scale-125"
-      >
-        {Array.from({ length: 18 }).map((_, idx) => (
-          <span
-            key={idx}
-            className="font-mono text-xs font-bold tracking-wider text-slate-900 whitespace-nowrap"
-          >
-            {watermarkStamp}
-          </span>
-        ))}
-      </div>
 
       {/* Main exam content */}
       <div
@@ -269,8 +231,8 @@ export function SecureExamShield({
 }
 
 /**
- * Renders question text onto a responsive HTML5 Canvas so DOM-scraping AI extensions
- * (Sider, Monica, ChatGPT sidebars) and Inspect Element cannot extract text.
+ * Renders question text onto a clean, responsive HTML5 Canvas so DOM-scraping
+ * AI browser extensions and Inspect Element cannot extract text.
  */
 export function CanvasQuestionText({
   text,
@@ -323,16 +285,6 @@ export function CanvasQuestionText({
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, width, height);
-
-    // Subtle anti-OCR background micro-lines
-    ctx.strokeStyle = "rgba(15, 23, 42, 0.045)";
-    ctx.lineWidth = 1;
-    for (let y = 4; y < height; y += 6) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y + 2);
-      ctx.stroke();
-    }
 
     ctx.font = font;
     ctx.fillStyle = "#0f172a";
