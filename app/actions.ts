@@ -14,14 +14,19 @@ import {
   UserProfile,
 } from "@/lib/supabase";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { quizValidationError } from "@/lib/quiz-validation";
 import {
   buildCompactAttemptPlan,
-  gradeCompactAttempt,
+  getAttemptDeadline,
+  gradeSavedAttempt,
+  isAttemptExpired,
   isQuizAvailableNow,
   mapCompactResponsesToDisplayAnswers,
   mapDisplayAnswersToCompactResponses,
   materializeSanitizedQuestions,
   reconstructAttemptAnswers,
+  remainingAttemptSeconds,
+  responsesForSubmission,
 } from "@/lib/quiz-engine";
 
 const ADMIN_COOKIE_NAME = "quizatcase_admin_session";
@@ -29,6 +34,7 @@ const RATE_LIMIT_COOKIE_NAME = "quizatcase_admin_rl";
 
 const MAX_LOGIN_ATTEMPTS = 5;
 const LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
+const ADMIN_SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 
 type RateLimitEntry = {
   count: number;
@@ -37,6 +43,109 @@ type RateLimitEntry = {
 };
 
 const ipRateLimits = new Map<string, RateLimitEntry>();
+const ATTEMPT_SUMMARY = "id,quiz_id,user_id,student_name,roll_no,university,status,current_q,total_q,score,tab_switches,started_at,submitted_at,expires_at";
+const LEGACY_MONITOR_CODE = "monitor2026";
+
+function monitorCodeForSave(value: string) {
+  const code = value.trim();
+  return !code || code === LEGACY_MONITOR_CODE ? crypto.randomBytes(16).toString("hex") : code;
+}
+
+function matchesMonitorCode(input: string | undefined, expected: string | null) {
+  const code = expected?.trim();
+  return Boolean(code && code !== LEGACY_MONITOR_CODE && typeof input === "string" && timingSafeMatch(input.trim(), code));
+}
+
+function cleanCounter(value: number, max: number) {
+  return Number.isSafeInteger(value) ? Math.min(max, Math.max(0, value)) : 0;
+}
+
+function publicAttempt(attempt: AttemptRecord, answers: GradedAnswer[] = []): AttemptRecord {
+  const { id, quiz_id, user_id, student_name, roll_no, university, status, current_q, total_q,
+    score, tab_switches, expires_at, started_at, submitted_at } = attempt;
+  return { id, quiz_id, user_id, student_name, roll_no, university, status, current_q, total_q,
+    score, tab_switches, expires_at, started_at, submitted_at, answers };
+}
+
+async function resolveStudent(accessToken: string) {
+  const profile = await resolveUserFromToken(accessToken);
+  return profile?.role === "student" ? profile : null;
+}
+
+async function finalizeAttempt(
+  initial: AttemptRecord,
+  bank: QuestionItem[],
+  submission?: { receivedAt: number; displayAnswers: Record<number, string>; tabSwitches: number }
+) {
+  let attempt = initial;
+  for (let retry = 0; retry < 4; retry++) {
+    if (attempt.status === "completed") return attempt;
+    const responses = responsesForSubmission(attempt, bank, submission);
+    const graded = gradeSavedAttempt({ ...attempt, responses }, bank);
+    const { data, error } = await supabaseAdmin.from("attempts")
+      .update({
+        status: "completed",
+        current_q: attempt.total_q,
+        score: graded.score,
+        responses,
+        answers: graded.gradedList,
+        tab_switches: Math.max(attempt.tab_switches || 0, submission ? cleanCounter(submission.tabSwitches, 1_000_000) : 0),
+        submitted_at: new Date().toISOString(),
+        revision: (attempt.revision ?? 0) + 1,
+      })
+      .eq("id", attempt.id)
+      .eq("status", "in_progress")
+      .eq("revision", attempt.revision ?? 0)
+      .select("*")
+      .maybeSingle();
+    if (error) return null;
+    if (data) return data as AttemptRecord;
+
+    const { data: refreshed } = await supabaseAdmin.from("attempts").select("*").eq("id", attempt.id).maybeSingle();
+    if (!refreshed) return null;
+    attempt = refreshed as AttemptRecord;
+  }
+  return null;
+}
+
+async function finalizeExpiredAttempts(banks: Map<string, QuestionItem[]>) {
+  if (!banks.size) return true;
+  const cutoff = new Date().toISOString();
+  const batchSize = 20;
+  while (true) {
+    const { data, error } = await supabaseAdmin.from("attempts")
+      .select("*")
+      .in("quiz_id", [...banks.keys()])
+      .eq("status", "in_progress")
+      .lte("expires_at", cutoff)
+      .order("expires_at")
+      .limit(batchSize);
+    if (error) return false;
+    const results = await Promise.all((data as AttemptRecord[]).map((attempt) =>
+      finalizeAttempt(attempt, banks.get(attempt.quiz_id) ?? [])
+    ));
+    if (results.some((result) => !result)) return false;
+    if (data.length < batchSize) return true;
+  }
+}
+
+async function listQuizAttempts(quizIds: string[], includeAnswers: boolean) {
+  const attempts: AttemptRecord[] = [];
+  if (!quizIds.length) return attempts;
+  const pageSize = includeAnswers ? 100 : 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const table = supabaseAdmin.from("attempts");
+    const selection = includeAnswers ? table.select("*") : table.select(ATTEMPT_SUMMARY);
+    const { data, error } = await selection
+      .in("quiz_id", quizIds)
+      .order("started_at", { ascending: false })
+      .order("id")
+      .range(offset, offset + pageSize - 1);
+    if (error) return null;
+    attempts.push(...(data as AttemptRecord[]));
+    if (data.length < pageSize) return attempts;
+  }
+}
 
 function sha256(value: string): Buffer {
   return crypto.createHash("sha256").update(value).digest();
@@ -46,10 +155,8 @@ function timingSafeMatch(input: string, expected: string): boolean {
   return crypto.timingSafeEqual(sha256(input), sha256(expected));
 }
 
-function getExpectedSessionToken(): string | null {
-  const passcode = process.env.ADMIN_CREATOR_PASSCODE?.trim();
-  if (!passcode) return null;
-  return crypto.createHash("sha256").update(`quizatcase:${passcode}`).digest("hex");
+function signAdminSession(session: string, passcode: string) {
+  return crypto.createHmac("sha256", passcode).update(`quizatcase:admin:${session}`).digest("hex");
 }
 
 async function resolveUserFromToken(accessToken?: string): Promise<UserProfile | null> {
@@ -72,9 +179,7 @@ async function resolveUserFromToken(accessToken?: string): Promise<UserProfile |
 
 export async function loginAsAdmin(passcode: string): Promise<{ ok: boolean; error?: string }> {
   const expectedPasscode = process.env.ADMIN_CREATOR_PASSCODE?.trim();
-  const expectedToken = getExpectedSessionToken();
-
-  if (!expectedPasscode || !expectedToken) {
+  if (!expectedPasscode) {
     return {
       ok: false,
       error: "Server authentication is not configured.",
@@ -112,20 +217,18 @@ export async function loginAsAdmin(passcode: string): Promise<{ ok: boolean; err
     cookieCount = Number(countStr || 0);
   }
 
-  const trimmed = passcode.trim();
+  const trimmed = typeof passcode === "string" ? passcode.trim() : "";
   const isValid = trimmed.length > 0 && timingSafeMatch(trimmed, expectedPasscode);
 
   if (!isValid) {
-    await new Promise((resolve) => setTimeout(resolve, 600));
-
-    const baseCount =
-      ipRecord && now - ipRecord.firstAttemptAt < LOCKOUT_WINDOW_MS ? ipRecord.count : 0;
-    const nextCount = Math.max(baseCount, cookieCount) + 1;
+    const currentWindow = ipRecord && now - ipRecord.firstAttemptAt < LOCKOUT_WINDOW_MS &&
+      !ipRecord.lockedUntil ? ipRecord : undefined;
+    const nextCount = Math.max(currentWindow?.count ?? 0, Number.isFinite(cookieCount) ? cookieCount : 0) + 1;
     const lockedUntil = nextCount >= MAX_LOGIN_ATTEMPTS ? now + LOCKOUT_WINDOW_MS : 0;
 
     ipRateLimits.set(clientIp, {
       count: nextCount,
-      firstAttemptAt: ipRecord?.firstAttemptAt || now,
+      firstAttemptAt: currentWindow?.firstAttemptAt ?? now,
       lockedUntil,
     });
 
@@ -136,6 +239,7 @@ export async function loginAsAdmin(passcode: string): Promise<{ ok: boolean; err
       path: "/",
       maxAge: Math.ceil(LOCKOUT_WINDOW_MS / 1000),
     });
+    await new Promise((resolve) => setTimeout(resolve, 600));
 
     if (lockedUntil > now) {
       return {
@@ -153,26 +257,29 @@ export async function loginAsAdmin(passcode: string): Promise<{ ok: boolean; err
   ipRateLimits.delete(clientIp);
   cookieStore.delete(RATE_LIMIT_COOKIE_NAME);
 
-  cookieStore.set(ADMIN_COOKIE_NAME, expectedToken, {
+  const session = `${now + ADMIN_SESSION_TTL_SECONDS * 1000}.${crypto.randomBytes(16).toString("hex")}`;
+  cookieStore.set(ADMIN_COOKIE_NAME, `${session}.${signAdminSession(session, expectedPasscode)}`, {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
     path: "/",
-    maxAge: 60 * 60 * 24 * 7,
+    maxAge: ADMIN_SESSION_TTL_SECONDS,
   });
 
   return { ok: true };
 }
 
 export async function checkAdminSession(): Promise<boolean> {
-  const expectedToken = getExpectedSessionToken();
-  if (!expectedToken) return false;
+  const passcode = process.env.ADMIN_CREATOR_PASSCODE?.trim();
+  if (!passcode) return false;
 
   const cookieStore = await cookies();
   const current = cookieStore.get(ADMIN_COOKIE_NAME)?.value;
-  if (!current || current.length !== expectedToken.length) return false;
+  if (!current || !/^\d{13}\.[a-f0-9]{32}\.[a-f0-9]{64}$/.test(current)) return false;
 
-  return crypto.timingSafeEqual(Buffer.from(current), Buffer.from(expectedToken));
+  const [expiresAt, nonce, signature] = current.split(".");
+  return Number(expiresAt) > Date.now() &&
+    timingSafeMatch(signature, signAdminSession(`${expiresAt}.${nonce}`, passcode));
 }
 
 export async function logoutAdmin(): Promise<void> {
@@ -203,7 +310,7 @@ export async function getCurrentUserRoleAction(
   if (isAdmin) return { role: "admin" };
 
   const prof = await resolveUserFromToken(accessToken);
-  if (!prof) return { role: null };
+  if (!prof || prof.role === "admin") return { role: null };
   return { role: prof.role, profile: prof };
 }
 
@@ -313,6 +420,7 @@ export async function adminCreateUserAction(payload: {
   const isAdmin = await checkAdminSession();
   if (!isAdmin) return { ok: false, error: "Unauthorized." };
 
+  if (payload.role !== "teacher" && payload.role !== "student") return { ok: false, error: "Invalid account role." };
   const fullName = payload.full_name.trim();
   const email = payload.email.trim().toLowerCase();
   const password = payload.password;
@@ -328,11 +436,11 @@ export async function adminCreateUserAction(payload: {
     email,
     password,
     email_confirm: true,
+    app_metadata: { role: payload.role },
     user_metadata: {
       full_name: fullName,
       roll_no: payload.roll_no?.trim() || "",
       university: payload.university?.trim() || "CASE Islamabad",
-      role: payload.role,
     },
   });
 
@@ -677,7 +785,7 @@ export async function getTeacherSubjectDetailAction(
     return { ok: false, error: "Subject not found or access denied." };
   }
 
-  const [{ data: quizzesData }, { data: enrollData }] = await Promise.all([
+  const [{ data: quizzesData, error: quizError }, { data: enrollData, error: enrollmentError }] = await Promise.all([
     supabaseAdmin
       .from("quizzes")
       .select("id, subject_id, teacher_id, title, course_code, admin_code, is_active, opens_at, closes_at, settings, created_at, questions")
@@ -689,24 +797,28 @@ export async function getTeacherSubjectDetailAction(
       .eq("subject_id", subjectId)
       .order("enrolled_at", { ascending: false }),
   ]);
+  if (quizError || enrollmentError) return { ok: false, error: "Unable to load the subject workspace." };
 
   const studentIds = (enrollData || []).map((e: { student_id: string }) => e.student_id);
   const quizIds = (quizzesData || []).map((q: { id: string }) => q.id);
 
-  const [{ data: studentProfiles }, { data: attemptsData }] = await Promise.all([
+  const banks = new Map<string, QuestionItem[]>((quizzesData || []).map((quiz) => [
+    quiz.id, Array.isArray(quiz.questions) ? quiz.questions : [],
+  ]));
+  if (!(await finalizeExpiredAttempts(banks))) return { ok: false, error: "Unable to finalize expired attempts." };
+
+  const [{ data: studentProfiles, error: profilesError }, allAttempts] = await Promise.all([
     studentIds.length > 0
       ? supabaseAdmin.from("profiles").select("*").in("id", studentIds)
-      : Promise.resolve({ data: [] }),
-    quizIds.length > 0
-      ? supabaseAdmin.from("attempts").select("*").in("quiz_id", quizIds)
-      : Promise.resolve({ data: [] }),
+      : Promise.resolve({ data: [], error: null }),
+    listQuizAttempts(quizIds, false),
   ]);
+  if (profilesError || !allAttempts) return { ok: false, error: "Unable to load the roster or gradebook." };
 
   const profileMap = new Map<string, UserProfile>();
   ((studentProfiles || []) as UserProfile[]).forEach((p) => profileMap.set(p.id, p));
 
   const attemptCounts = new Map<string, number>();
-  const allAttempts = (attemptsData || []) as AttemptRecord[];
   allAttempts.forEach((a) => {
     attemptCounts.set(a.quiz_id, (attemptCounts.get(a.quiz_id) || 0) + 1);
   });
@@ -719,7 +831,7 @@ export async function getTeacherSubjectDetailAction(
       teacher_id: (q.teacher_id as string | null) || null,
       title: String(q.title),
       course_code: String(q.course_code || subj.course_code || ""),
-      admin_code: String(q.admin_code || "monitor2026"),
+      admin_code: q.admin_code === LEGACY_MONITOR_CODE ? "" : String(q.admin_code || ""),
       is_active: Boolean(q.is_active),
       opens_at: (q.opens_at as string | null) || null,
       closes_at: (q.closes_at as string | null) || null,
@@ -748,7 +860,15 @@ export async function getTeacherSubjectDetailAction(
     }
   );
 
-  // Build Master Subject Gradebook rows (Best score per student per quiz)
+  const gradebookHeaders = new Set(["Student Name", "Roll Number", "University", "Email", "Overall Percentage (%)", "__proto__"]);
+  const quizColumns = quizzes.map((quiz) => {
+    let header = quiz.title;
+    for (let index = 2; gradebookHeaders.has(header); index++) header = `${quiz.title} (${index})`;
+    gradebookHeaders.add(header);
+    return { id: quiz.id, header };
+  });
+
+  // Build the gradebook using each student's best completed attempt per quiz.
   const gradebookRows: Record<string, unknown>[] = enrollments.map((enr) => {
     const st = enr.student;
     const row: Record<string, unknown> = {
@@ -761,17 +881,17 @@ export async function getTeacherSubjectDetailAction(
     let totalEarned = 0;
     let totalPossible = 0;
 
-    for (const qz of quizzes) {
+    for (const { id, header } of quizColumns) {
       const completed = allAttempts.filter(
-        (a) => a.user_id === enr.student_id && a.quiz_id === qz.id && a.status === "completed"
+        (a) => a.user_id === enr.student_id && a.quiz_id === id && a.status === "completed"
       );
       if (completed.length > 0) {
         const best = completed.reduce((prev, curr) => (curr.score > prev.score ? curr : prev));
-        row[qz.title] = `${best.score}/${best.total_q}`;
+        row[header] = `${best.score}/${best.total_q}`;
         totalEarned += best.score;
         totalPossible += best.total_q;
       } else {
-        row[qz.title] = "Not Attempted";
+        row[header] = "Not Attempted";
       }
     }
 
@@ -835,6 +955,8 @@ export async function createSubjectQuizAction(
 ): Promise<{ ok: boolean; error?: string; quizId?: string }> {
   const { isAdmin, teacher } = await authorizeTeacherOrAdmin(accessToken);
   if (!isAdmin && !teacher) return { ok: false, error: "Unauthorized." };
+  const validationError = quizValidationError(payload);
+  if (validationError) return { ok: false, error: validationError };
 
   const { data: subj } = await supabaseAdmin
     .from("subjects")
@@ -853,7 +975,7 @@ export async function createSubjectQuizAction(
       teacher_id: subj.teacher_id,
       course_code: subj.course_code || "",
       title: payload.title.trim(),
-      admin_code: payload.admin_code.trim() || "monitor2026",
+      admin_code: monitorCodeForSave(payload.admin_code),
       is_active: true,
       opens_at: payload.opens_at || null,
       closes_at: payload.closes_at || null,
@@ -903,7 +1025,7 @@ export async function updateQuizFullAction(
     questions: QuestionItem[];
     settings: QuizSettings;
   }
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; adminCode?: string }> {
   const { isAdmin, teacher } = await authorizeTeacherOrAdmin(accessToken);
   if (!isAdmin && !teacher) return { ok: false, error: "Unauthorized." };
 
@@ -917,30 +1039,25 @@ export async function updateQuizFullAction(
     return { ok: false, error: "Access denied." };
   }
 
-  if (!payload.title.trim() || payload.questions.length === 0) {
-    return { ok: false, error: "Quiz title and at least 1 valid question are required." };
-  }
-
-  const sanitizedSettings: QuizSettings = {
-    ...payload.settings,
-    questionCount: Math.min(Math.max(1, payload.settings.questionCount), payload.questions.length),
-  };
+  const validationError = quizValidationError(payload);
+  if (validationError) return { ok: false, error: validationError };
+  const adminCode = monitorCodeForSave(payload.admin_code);
 
   const { error } = await supabaseAdmin
     .from("quizzes")
     .update({
       title: payload.title.trim(),
-      admin_code: payload.admin_code.trim() || "monitor2026",
+      admin_code: adminCode,
       is_active: payload.is_active,
       opens_at: payload.opens_at || null,
       closes_at: payload.closes_at || null,
       questions: payload.questions,
-      settings: sanitizedSettings,
+      settings: payload.settings,
     })
     .eq("id", quizId);
 
   if (error) return { ok: false, error: error.message };
-  return { ok: true };
+  return { ok: true, adminCode };
 }
 
 export async function toggleQuizSettingAction(
@@ -1108,7 +1225,7 @@ export async function getStudentSubjectsPortalAction(accessToken: string): Promi
   subjects?: SubjectRecord[];
   recentAttempts?: (AttemptRecord & { quiz_title?: string; subject_id?: string | null })[];
 }> {
-  const student = await resolveUserFromToken(accessToken);
+  const student = await resolveStudent(accessToken);
   if (!student) return { ok: false, error: "Unauthorized." };
 
   const { data: enrollRows } = await supabaseAdmin
@@ -1128,7 +1245,7 @@ export async function getStudentSubjectsPortalAction(accessToken: string): Promi
       : Promise.resolve({ data: [] }),
     supabaseAdmin
       .from("attempts")
-      .select("*")
+      .select(ATTEMPT_SUMMARY)
       .eq("user_id", student.id)
       .order("started_at", { ascending: false })
       .limit(25),
@@ -1176,7 +1293,7 @@ export async function getStudentSubjectsPortalAction(accessToken: string): Promi
   }));
 
   const recentAttempts = ((attemptsData || []) as AttemptRecord[]).map((a) => ({
-    ...a,
+    ...publicAttempt(a),
     quiz_title: quizMetaMap.get(a.quiz_id)?.title || "Assessment",
     subject_id: quizMetaMap.get(a.quiz_id)?.subject_id || null,
   }));
@@ -1195,7 +1312,7 @@ export async function getStudentSubjectQuizzesAction(
   quizzes?: QuizRecord[];
   attempts?: AttemptRecord[];
 }> {
-  const student = await resolveUserFromToken(accessToken);
+  const student = await resolveStudent(accessToken);
   if (!student) return { ok: false, error: "Unauthorized." };
 
   const { data: enrollment } = await supabaseAdmin
@@ -1225,7 +1342,7 @@ export async function getStudentSubjectQuizzesAction(
     quizIds.length > 0
       ? await supabaseAdmin
           .from("attempts")
-          .select("*")
+          .select(ATTEMPT_SUMMARY)
           .eq("user_id", student.id)
           .in("quiz_id", quizIds)
           .order("started_at", { ascending: false })
@@ -1261,7 +1378,7 @@ export async function getStudentSubjectQuizzesAction(
     profile: student,
     subject: { ...(subj as SubjectRecord), teacher_name: teacherName },
     quizzes,
-    attempts: (attemptsData || []) as AttemptRecord[],
+    attempts: ((attemptsData || []) as AttemptRecord[]).map((attempt) => publicAttempt(attempt)),
   };
 }
 
@@ -1278,6 +1395,7 @@ export async function getStudentExamOverviewAction(
     currentQ: number;
     totalQ: number;
     secondsLeft: number | null;
+    canResume: boolean;
   } | null;
   latestCompleted?: {
     score: number;
@@ -1286,7 +1404,7 @@ export async function getStudentExamOverviewAction(
     gradedList: GradedAnswer[];
   } | null;
 }> {
-  const student = await resolveUserFromToken(accessToken);
+  const student = await resolveStudent(accessToken);
   if (!student) return { ok: false, error: "Unauthorized." };
 
   const { data: quiz } = await supabaseAdmin
@@ -1315,7 +1433,7 @@ export async function getStudentExamOverviewAction(
   const settings = quiz.settings as QuizSettings;
 
   // Check for active in_progress attempt
-  const { data: inProgressList } = await supabaseAdmin
+  const { data: inProgressList, error: progressError } = await supabaseAdmin
     .from("attempts")
     .select("*")
     .eq("quiz_id", quizId)
@@ -1323,52 +1441,37 @@ export async function getStudentExamOverviewAction(
     .eq("status", "in_progress")
     .order("started_at", { ascending: false })
     .limit(1);
+  if (progressError) return { ok: false, error: "Unable to load exam progress. Please try again." };
 
   let resumableAttempt: {
     id: string;
     currentQ: number;
     totalQ: number;
     secondsLeft: number | null;
+    canResume: boolean;
   } | null = null;
 
   if (inProgressList && inProgressList.length > 0) {
     const activeAtt = inProgressList[0] as AttemptRecord;
     const now = Date.now();
-    const expired =
-      activeAtt.expires_at !== null &&
-      activeAtt.expires_at !== undefined &&
-      new Date(activeAtt.expires_at).getTime() <= now;
+    const expired = isAttemptExpired(activeAtt.expires_at, now);
 
-    if (expired || !settings.allowResume) {
-      // Auto-finalize expired or non-resumable interrupted attempt on server
-      const graded = gradeCompactAttempt(
-        bank,
-        Array.isArray(activeAtt.order_map) ? activeAtt.order_map : [],
-        Array.isArray(activeAtt.opt_orders) ? activeAtt.opt_orders : [],
-        Array.isArray(activeAtt.responses) ? activeAtt.responses : []
-      );
-      await supabaseAdmin
-        .from("attempts")
-        .update({
-          status: "completed",
-          score: graded.score,
-          submitted_at: new Date().toISOString(),
-        })
-        .eq("id", activeAtt.id);
+    if (expired) {
+      if (!(await finalizeAttempt(activeAtt, bank))) {
+        return { ok: false, error: "Unable to finalize your earlier attempt. Please try again." };
+      }
     } else {
-      const secsLeft = activeAtt.expires_at
-        ? Math.max(1, Math.floor((new Date(activeAtt.expires_at).getTime() - now) / 1000))
-        : null;
       resumableAttempt = {
         id: activeAtt.id,
         currentQ: activeAtt.current_q || 1,
         totalQ: activeAtt.total_q || 1,
-        secondsLeft: secsLeft,
+        secondsLeft: remainingAttemptSeconds(activeAtt.expires_at, now),
+        canResume: settings.allowResume !== false && Boolean(activeAtt.order_map?.length),
       };
     }
   }
 
-  const { data: completedList } = await supabaseAdmin
+  const { data: completedList, error: completedError } = await supabaseAdmin
     .from("attempts")
     .select("*")
     .eq("quiz_id", quizId)
@@ -1376,6 +1479,7 @@ export async function getStudentExamOverviewAction(
     .eq("status", "completed")
     .order("submitted_at", { ascending: false })
     .limit(1);
+  if (completedError) return { ok: false, error: "Unable to load exam results. Please try again." };
 
   let latestCompleted: {
     score: number;
@@ -1432,7 +1536,7 @@ export async function startOrResumeAttemptAction(
   secondsLeft?: number | null;
   tabSwitches?: number;
 }> {
-  const student = await resolveUserFromToken(accessToken);
+  const student = await resolveStudent(accessToken);
   if (!student) return { ok: false, error: "Unauthorized." };
 
   const { data: quiz } = await supabaseAdmin
@@ -1466,7 +1570,7 @@ export async function startOrResumeAttemptAction(
   const allowExplanation = Boolean(settings.allowExplanation);
 
   // 1. Check for resumable in_progress attempt
-  const { data: inProgressList } = await supabaseAdmin
+  const { data: inProgressList, error: progressError } = await supabaseAdmin
     .from("attempts")
     .select("*")
     .eq("quiz_id", quizId)
@@ -1474,31 +1578,26 @@ export async function startOrResumeAttemptAction(
     .eq("status", "in_progress")
     .order("started_at", { ascending: false })
     .limit(1);
+  if (progressError) return { ok: false, error: "Unable to load exam progress. Please try again." };
 
   if (inProgressList && inProgressList.length > 0) {
     const activeAtt = inProgressList[0] as AttemptRecord;
     const now = Date.now();
-    const expired =
-      activeAtt.expires_at !== null &&
-      activeAtt.expires_at !== undefined &&
-      new Date(activeAtt.expires_at).getTime() <= now;
+    const expired = isAttemptExpired(activeAtt.expires_at, now);
 
-    if (!expired && settings.allowResume && Array.isArray(activeAtt.order_map) && activeAtt.order_map.length > 0) {
+    if (!expired && settings.allowResume !== false && Array.isArray(activeAtt.order_map) && activeAtt.order_map.length > 0) {
       const sanitized = materializeSanitizedQuestions(
-        bank,
+        activeAtt.question_snapshot ?? bank,
         activeAtt.order_map,
         Array.isArray(activeAtt.opt_orders) ? activeAtt.opt_orders : [],
         allowExplanation
       );
       const restoredAnswers = mapCompactResponsesToDisplayAnswers(
-        bank,
+        activeAtt.question_snapshot ?? bank,
         activeAtt.order_map,
         Array.isArray(activeAtt.opt_orders) ? activeAtt.opt_orders : [],
         Array.isArray(activeAtt.responses) ? activeAtt.responses : []
       );
-      const secsLeft = activeAtt.expires_at
-        ? Math.max(1, Math.floor((new Date(activeAtt.expires_at).getTime() - now) / 1000))
-        : null;
       const clampedIdx = Math.min(
         Math.max(0, (activeAtt.current_q || 1) - 1),
         Math.max(0, sanitized.length - 1)
@@ -1511,48 +1610,41 @@ export async function startOrResumeAttemptAction(
         questions: sanitized,
         currentIndex: clampedIdx,
         restoredAnswers,
-        secondsLeft: secsLeft,
+        secondsLeft: remainingAttemptSeconds(activeAtt.expires_at, now),
         tabSwitches: activeAtt.tab_switches || 0,
       };
     }
 
     // Otherwise finalize old in_progress attempt before starting fresh
-    const graded = gradeCompactAttempt(
-      bank,
-      Array.isArray(activeAtt.order_map) ? activeAtt.order_map : [],
-      Array.isArray(activeAtt.opt_orders) ? activeAtt.opt_orders : [],
-      Array.isArray(activeAtt.responses) ? activeAtt.responses : []
-    );
-    await supabaseAdmin
-      .from("attempts")
-      .update({
-        status: "completed",
-        score: graded.score,
-        submitted_at: new Date().toISOString(),
-      })
-      .eq("id", activeAtt.id);
+    if (!expired && activeAtt.order_map?.length) {
+      return { ok: false, error: "An attempt is already running. Continuing it from another page is disabled." };
+    }
+    if (!(await finalizeAttempt(activeAtt, bank))) {
+      return { ok: false, error: "Unable to finalize your earlier attempt. Please try again." };
+    }
   }
 
   // 2. Enforce retake policy if student already completed an attempt
-  const { data: priorCompleted } = await supabaseAdmin
+  const { data: priorCompleted, error: priorError } = await supabaseAdmin
     .from("attempts")
     .select("id")
     .eq("quiz_id", quizId)
     .eq("user_id", student.id)
     .eq("status", "completed")
     .limit(1);
+  if (priorError) return { ok: false, error: "Unable to verify earlier attempts. Please try again." };
 
   if (priorCompleted && priorCompleted.length > 0 && !settings.allowRetakes) {
     return { ok: false, error: "Retakes are disabled for this assessment." };
   }
 
-  // 3. Build new compact attempt plan (< 600 bytes)
-  const { orderMap, optOrders, responses } = buildCompactAttemptPlan(bank, settings);
-  const sanitized = materializeSanitizedQuestions(bank, orderMap, optOrders, allowExplanation);
-
-  const timerMinutes = Number(settings.timerMinutes || 0);
-  const expiresAt =
-    timerMinutes > 0 ? new Date(Date.now() + timerMinutes * 60 * 1000).toISOString() : null;
+  const plan = buildCompactAttemptPlan(bank, settings);
+  if (!plan.orderMap.length) return { ok: false, error: "This assessment has no questions." };
+  const questionSnapshot = plan.orderMap.map((index) => bank[index]);
+  const orderMap = questionSnapshot.map((_, index) => index);
+  const sanitized = materializeSanitizedQuestions(questionSnapshot, orderMap, plan.optOrders, allowExplanation);
+  const startedAt = Date.now();
+  const expiresAt = getAttemptDeadline(startedAt, Number(settings.timerMinutes || 0), quiz.closes_at);
 
   const { data: inserted, error: insertErr } = await supabaseAdmin
     .from("attempts")
@@ -1567,8 +1659,10 @@ export async function startOrResumeAttemptAction(
       total_q: orderMap.length,
       tab_switches: 0,
       order_map: orderMap,
-      opt_orders: optOrders,
-      responses,
+      opt_orders: plan.optOrders,
+      responses: plan.responses,
+      question_snapshot: questionSnapshot,
+      started_at: new Date(startedAt).toISOString(),
       expires_at: expiresAt,
       answers: [],
     })
@@ -1576,7 +1670,10 @@ export async function startOrResumeAttemptAction(
     .single();
 
   if (insertErr || !inserted) {
-    return { ok: false, error: insertErr?.message || "Failed to start exam session." };
+    if (insertErr?.code === "23505") {
+      return { ok: false, error: "An attempt already exists. Refresh to see its current status." };
+    }
+    return { ok: false, error: "Failed to start exam session. Please try again." };
   }
 
   return {
@@ -1586,7 +1683,7 @@ export async function startOrResumeAttemptAction(
     questions: sanitized,
     currentIndex: 0,
     restoredAnswers: {},
-    secondsLeft: timerMinutes > 0 ? timerMinutes * 60 : null,
+    secondsLeft: remainingAttemptSeconds(expiresAt, Date.now()),
     tabSwitches: 0,
   };
 }
@@ -1599,8 +1696,9 @@ export async function autosaveAttemptProgressAction(
     displayAnswers: Record<number, string>;
     tabSwitches: number;
   }
-): Promise<{ ok: boolean; expired?: boolean }> {
-  const student = await resolveUserFromToken(accessToken);
+): Promise<{ ok: boolean; closed?: boolean }> {
+  const receivedAt = Date.now();
+  const student = await resolveStudent(accessToken);
   if (!student) return { ok: false };
 
   const { data: attempt } = await supabaseAdmin
@@ -1609,43 +1707,46 @@ export async function autosaveAttemptProgressAction(
     .eq("id", payload.attemptId)
     .single();
 
-  if (!attempt || attempt.user_id !== student.id || attempt.status !== "in_progress") {
+  if (!attempt || attempt.user_id !== student.id) {
     return { ok: false };
   }
 
-  if (attempt.expires_at && new Date(attempt.expires_at).getTime() <= Date.now()) {
-    return { ok: false, expired: true };
+  if (attempt.status !== "in_progress" || isAttemptExpired(attempt.expires_at, receivedAt)) {
+    return { ok: false, closed: true };
   }
 
-  const { data: quiz } = await supabaseAdmin
-    .from("quizzes")
-    .select("questions")
-    .eq("id", attempt.quiz_id)
-    .single();
+  const { data: quiz } = attempt.question_snapshot ? { data: null } : await supabaseAdmin
+    .from("quizzes").select("questions").eq("id", attempt.quiz_id).single();
+  if (!attempt.question_snapshot && !quiz) return { ok: false };
 
-  const bank: QuestionItem[] = Array.isArray(quiz?.questions) ? quiz.questions : [];
+  const bank: QuestionItem[] = attempt.question_snapshot ?? quiz?.questions ?? [];
   const compactResponses = mapDisplayAnswersToCompactResponses(
     bank,
     Array.isArray(attempt.order_map) ? attempt.order_map : [],
     Array.isArray(attempt.opt_orders) ? attempt.opt_orders : [],
-    payload.displayAnswers
+    payload.displayAnswers ?? {}
   );
 
   const safeTabSwitches = Math.max(
     Number(attempt.tab_switches || 0),
-    Number(payload.tabSwitches || 0)
+    cleanCounter(payload.tabSwitches, 1_000_000)
   );
 
-  await supabaseAdmin
+  const { data, error } = await supabaseAdmin
     .from("attempts")
     .update({
-      current_q: Math.max(1, payload.currentQ),
+      current_q: Math.max(1, cleanCounter(payload.currentQ, attempt.total_q)),
       responses: compactResponses,
       tab_switches: safeTabSwitches,
+      revision: (attempt.revision ?? 0) + 1,
     })
-    .eq("id", payload.attemptId);
+    .eq("id", attempt.id)
+    .eq("status", "in_progress")
+    .eq("revision", attempt.revision ?? 0)
+    .select("id")
+    .maybeSingle();
 
-  return { ok: true };
+  return { ok: !error && Boolean(data) };
 }
 
 export async function getQuestionExplanationAction(
@@ -1655,16 +1756,17 @@ export async function getQuestionExplanationAction(
     qIndex: number;
   }
 ): Promise<{ ok: boolean; error?: string; explanation?: string }> {
-  const student = await resolveUserFromToken(accessToken);
+  const student = await resolveStudent(accessToken);
   if (!student) return { ok: false, error: "Unauthorized." };
 
   const { data: attempt } = await supabaseAdmin
     .from("attempts")
-    .select("quiz_id, user_id")
+    .select("quiz_id, user_id, status, expires_at, order_map, question_snapshot")
     .eq("id", payload.attemptId)
     .single();
 
-  if (!attempt || attempt.user_id !== student.id) {
+  if (!attempt || attempt.user_id !== student.id || attempt.status !== "in_progress" ||
+      isAttemptExpired(attempt.expires_at, Date.now()) || !attempt.order_map?.includes(payload.qIndex)) {
     return { ok: false, error: "Unauthorized request." };
   }
 
@@ -1678,7 +1780,7 @@ export async function getQuestionExplanationAction(
     return { ok: false, error: "Explanations are disabled for this assessment." };
   }
 
-  const bank: QuestionItem[] = Array.isArray(quiz.questions) ? quiz.questions : [];
+  const bank: QuestionItem[] = attempt.question_snapshot ?? quiz.questions ?? [];
   const item = bank[payload.qIndex];
   if (!item) return { ok: false, error: "Question not found." };
 
@@ -1694,6 +1796,7 @@ export async function submitStudentAttemptAction(
     attemptId: string;
     displayAnswers: Record<number, string>;
     tabSwitches: number;
+    useSavedResponses?: boolean;
   }
 ): Promise<{
   ok: boolean;
@@ -1702,7 +1805,8 @@ export async function submitStudentAttemptAction(
   totalQ?: number;
   gradedList?: GradedAnswer[];
 }> {
-  const student = await resolveUserFromToken(accessToken);
+  const receivedAt = Date.now();
+  const student = await resolveStudent(accessToken);
   if (!student) return { ok: false, error: "Unauthorized." };
 
   const { data: attempt } = await supabaseAdmin
@@ -1721,58 +1825,20 @@ export async function submitStudentAttemptAction(
     .eq("id", attempt.quiz_id)
     .single();
 
-  const bank: QuestionItem[] = Array.isArray(quiz?.questions) ? quiz.questions : [];
-  const showReview = Boolean(quiz?.settings?.showReviewAfterSubmit);
-
-  if (attempt.status === "completed") {
-    return {
-      ok: true,
-      score: attempt.score,
-      totalQ: attempt.total_q,
-      gradedList: showReview ? reconstructAttemptAnswers(attempt as AttemptRecord, bank) : [],
-    };
-  }
-
-  const orderMap: number[] = Array.isArray(attempt.order_map) ? attempt.order_map : [];
-  const optOrders: number[][] = Array.isArray(attempt.opt_orders) ? attempt.opt_orders : [];
-  const compactResponses = mapDisplayAnswersToCompactResponses(
-    bank,
-    orderMap,
-    optOrders,
-    payload.displayAnswers
-  );
-
-  const { score, totalQ, gradedList } = gradeCompactAttempt(
-    bank,
-    orderMap,
-    optOrders,
-    compactResponses
-  );
-
-  const finalTabSwitches = Math.max(
-    Number(attempt.tab_switches || 0),
-    Number(payload.tabSwitches || 0)
-  );
-
-  const { error: updateErr } = await supabaseAdmin
-    .from("attempts")
-    .update({
-      status: "completed",
-      current_q: totalQ,
-      score,
-      responses: compactResponses,
-      tab_switches: finalTabSwitches,
-      submitted_at: new Date().toISOString(),
-    })
-    .eq("id", payload.attemptId);
-
-  if (updateErr) return { ok: false, error: updateErr.message };
+  if (!quiz) return { ok: false, error: "Assessment unavailable. Please try again." };
+  const bank: QuestionItem[] = Array.isArray(quiz.questions) ? quiz.questions : [];
+  const completed = await finalizeAttempt(attempt as AttemptRecord, bank, payload.useSavedResponses ? undefined : {
+    receivedAt,
+    displayAnswers: payload.displayAnswers ?? {},
+    tabSwitches: payload.tabSwitches,
+  });
+  if (!completed) return { ok: false, error: "Unable to confirm submission. Please try again." };
 
   return {
     ok: true,
-    score,
-    totalQ,
-    gradedList: showReview ? gradedList : [],
+    score: completed.score,
+    totalQ: completed.total_q,
+    gradedList: quiz.settings?.showReviewAfterSubmit ? reconstructAttemptAnswers(completed, bank) : [],
   };
 }
 
@@ -1787,6 +1853,7 @@ export async function getMonitorSessionDataAction(payload: {
 }): Promise<{
   ok: boolean;
   locked?: boolean;
+  canManage?: boolean;
   error?: string;
   quiz?: QuizRecord;
   attempts?: AttemptRecord[];
@@ -1801,9 +1868,7 @@ export async function getMonitorSessionDataAction(payload: {
 
   const { isAdmin, teacher } = await authorizeTeacherOrAdmin(payload.accessToken);
   const isOwningTeacher = Boolean(teacher && quiz.teacher_id === teacher.id);
-  const isPasscodeMatch =
-    Boolean(payload.monitorPasscode) &&
-    payload.monitorPasscode!.trim() === String(quiz.admin_code || "").trim();
+  const isPasscodeMatch = matchesMonitorCode(payload.monitorPasscode, quiz.admin_code);
 
   const safeQuiz: QuizRecord = {
     id: quiz.id,
@@ -1824,21 +1889,21 @@ export async function getMonitorSessionDataAction(payload: {
     return { ok: true, locked: true, quiz: safeQuiz };
   }
 
-  const { data: attemptsData } = await supabaseAdmin
-    .from("attempts")
-    .select("*")
-    .eq("quiz_id", payload.quizId)
-    .order("started_at", { ascending: false });
-
   const bank: QuestionItem[] = Array.isArray(quiz.questions) ? quiz.questions : [];
-  const attempts: AttemptRecord[] = ((attemptsData || []) as AttemptRecord[]).map((att) => ({
-    ...att,
-    answers: att.status === "completed" ? reconstructAttemptAnswers(att, bank) : [],
-  }));
+  if (!(await finalizeExpiredAttempts(new Map([[payload.quizId, bank]])))) {
+    return { ok: false, error: "Unable to finalize expired attempts. The monitor will retry." };
+  }
+  const attemptsData = await listQuizAttempts([payload.quizId], true);
+  if (!attemptsData) return { ok: false, error: "Unable to refresh the monitor. Please try again." };
+
+  const attempts: AttemptRecord[] = attemptsData.map((att) =>
+    publicAttempt(att, att.status === "completed" ? reconstructAttemptAnswers(att, bank) : [])
+  );
 
   return {
     ok: true,
     locked: false,
+    canManage: isAdmin || isOwningTeacher,
     quiz: safeQuiz,
     attempts,
   };
@@ -1849,11 +1914,10 @@ export async function monitorAttemptControlAction(payload: {
   attemptId: string;
   actionType: "force_submit" | "reset_attempt";
   accessToken?: string;
-  monitorPasscode?: string;
 }): Promise<{ ok: boolean; error?: string }> {
   const { data: quiz } = await supabaseAdmin
     .from("quizzes")
-    .select("teacher_id, admin_code, questions")
+    .select("teacher_id, questions")
     .eq("id", payload.quizId)
     .single();
 
@@ -1861,12 +1925,8 @@ export async function monitorAttemptControlAction(payload: {
 
   const { isAdmin, teacher } = await authorizeTeacherOrAdmin(payload.accessToken);
   const isOwningTeacher = Boolean(teacher && quiz.teacher_id === teacher.id);
-  const isPasscodeMatch =
-    Boolean(payload.monitorPasscode) &&
-    payload.monitorPasscode!.trim() === String(quiz.admin_code || "").trim();
-
-  if (!isAdmin && !isOwningTeacher && !isPasscodeMatch) {
-    return { ok: false, error: "Unauthorized." };
+  if (!isAdmin && !isOwningTeacher) {
+    return { ok: false, error: "Only the owning instructor or a super admin can change attempts." };
   }
 
   if (payload.actionType === "reset_attempt") {
@@ -1879,6 +1939,8 @@ export async function monitorAttemptControlAction(payload: {
     return { ok: true };
   }
 
+  if (payload.actionType !== "force_submit") return { ok: false, error: "Invalid attempt action." };
+
   // Force-submit in_progress attempt using saved compact responses
   const { data: att } = await supabaseAdmin
     .from("attempts")
@@ -1890,23 +1952,8 @@ export async function monitorAttemptControlAction(payload: {
   if (!att) return { ok: false, error: "Attempt not found." };
 
   const bank: QuestionItem[] = Array.isArray(quiz.questions) ? quiz.questions : [];
-  const graded = gradeCompactAttempt(
-    bank,
-    Array.isArray(att.order_map) ? att.order_map : [],
-    Array.isArray(att.opt_orders) ? att.opt_orders : [],
-    Array.isArray(att.responses) ? att.responses : []
-  );
-
-  const { error: updErr } = await supabaseAdmin
-    .from("attempts")
-    .update({
-      status: "completed",
-      current_q: graded.totalQ || att.total_q,
-      score: graded.score,
-      submitted_at: new Date().toISOString(),
-    })
-    .eq("id", payload.attemptId);
-
-  if (updErr) return { ok: false, error: updErr.message };
+  if (!(await finalizeAttempt(att as AttemptRecord, bank))) {
+    return { ok: false, error: "Unable to finalize this attempt. Please try again." };
+  }
   return { ok: true };
 }

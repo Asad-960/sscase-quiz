@@ -113,6 +113,8 @@ export type AttemptRecord = {
   order_map?: number[];
   opt_orders?: number[][];
   responses?: number[];
+  question_snapshot?: QuestionItem[] | null;
+  revision?: number;
   expires_at?: string | null;
   answers: GradedAnswer[];
   started_at: string;

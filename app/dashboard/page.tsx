@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { AttemptRecord, SubjectRecord, UserProfile, supabase } from "@/lib/supabase";
@@ -32,7 +32,7 @@ export default function StudentSubjectsDashboard() {
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState("");
 
-  const loadPortal = async (token: string) => {
+  const loadPortal = useCallback(async (token: string) => {
     const res = await getStudentSubjectsPortalAction(token);
     if (!res.ok || !res.profile) {
       router.replace("/");
@@ -41,7 +41,7 @@ export default function StudentSubjectsDashboard() {
     setProfile(res.profile);
     setSubjects(res.subjects || []);
     setRecentAttempts(res.recentAttempts || []);
-  };
+  }, [router]);
 
   useEffect(() => {
     async function init() {
@@ -60,7 +60,7 @@ export default function StudentSubjectsDashboard() {
     }
 
     init();
-  }, [router]);
+  }, [router, loadPortal]);
 
   const handleJoinByCode = async (e: React.FormEvent) => {
     e.preventDefault();

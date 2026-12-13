@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase, SubjectRecord, UserProfile } from "@/lib/supabase";
@@ -39,7 +39,7 @@ export default function TeacherWorkspacePage() {
   const [creating, setCreating] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
-  const loadWorkspace = async (token: string) => {
+  const loadWorkspace = useCallback(async (token: string) => {
     const res = await getTeacherWorkspaceAction(token);
     if (!res.ok || !res.teacher) {
       router.replace("/");
@@ -47,7 +47,7 @@ export default function TeacherWorkspacePage() {
     }
     setTeacher(res.teacher);
     setSubjects(res.subjects || []);
-  };
+  }, [router]);
 
   useEffect(() => {
     async function init() {
@@ -66,7 +66,7 @@ export default function TeacherWorkspacePage() {
     }
 
     init();
-  }, [router]);
+  }, [router, loadWorkspace]);
 
   const handleCreateSubject = async (e: React.FormEvent) => {
     e.preventDefault();

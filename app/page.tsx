@@ -40,8 +40,9 @@ function HomePortalInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawNext = searchParams.get("next") || "";
-  const safeNextPath =
-    rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "";
+  const safeNextPath = /^\/(?:join|quiz|dashboard\/subjects)\/[a-zA-Z0-9-]+(?:\?retake=1)?$/.test(rawNext)
+    ? rawNext
+    : "";
   const initialMode = searchParams.get("mode") === "register" ? "register" : "signin";
 
   const [checkingSession, setCheckingSession] = useState(true);
@@ -65,8 +66,6 @@ function HomePortalInner() {
 
   useEffect(() => {
     let active = true;
-    setSubmitting(false);
-
     async function checkExistingSession() {
       try {
         const sessionRes = await withTimeout(
@@ -153,7 +152,7 @@ function HomePortalInner() {
           return;
         }
 
-        setInfoMsg("Account created. Please sign in with your email and password.");
+        setInfoMsg("Check your email for a confirmation link, then sign in.");
         setStudentAuthMode("signin");
         return;
       }
@@ -218,7 +217,7 @@ function HomePortalInner() {
         await clearStaleLocalAuth();
         const adminRes = await loginAsAdmin(passTrimmed);
         if (adminRes.ok) {
-          window.location.assign("/admin");
+          router.replace("/admin");
           return;
         }
         setErrorMsg(adminRes.error || "Invalid faculty credentials.");
@@ -245,7 +244,7 @@ function HomePortalInner() {
         return;
       }
 
-      window.location.assign("/teacher");
+      router.replace("/teacher");
     } catch {
       setErrorMsg("Authentication failed. Please try again.");
     } finally {

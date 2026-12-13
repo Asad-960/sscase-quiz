@@ -32,14 +32,7 @@ export function SecureExamShield({
   }, [onSilentViolation]);
 
   useEffect(() => {
-    if (!active) {
-      setIsBlurred(false);
-      setNeedsFullscreen(false);
-      return;
-    }
-
-    if (!enableBlurShield) setIsBlurred(false);
-    if (!requireFullscreen) setNeedsFullscreen(false);
+    if (!active) return;
 
     initialWidthRef.current = window.innerWidth;
 
@@ -105,9 +98,7 @@ export function SecureExamShield({
 
       if (e.key === "PrintScreen") {
         e.preventDefault();
-        if (enableBlurShield) setIsBlurred(true);
         triggerSilentFlag("print_screen");
-        navigator.clipboard?.writeText("").catch(() => {});
         return;
       }
 
@@ -126,12 +117,6 @@ export function SecureExamShield({
       }
     };
 
-    const handleKeyUp = (e: KeyboardEvent) => {
-      if (e.key === "PrintScreen") {
-        navigator.clipboard?.writeText("").catch(() => {});
-      }
-    };
-
     window.addEventListener("blur", handleBlur);
     window.addEventListener("focus", handleFocus);
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -145,7 +130,7 @@ export function SecureExamShield({
     document.addEventListener("selectstart", blockEvent, true);
     document.addEventListener("dragstart", blockEvent, true);
     window.addEventListener("keydown", handleKeyDown, true);
-    window.addEventListener("keyup", handleKeyUp, true);
+    const checkFullscreen = requestAnimationFrame(handleFullscreenChange);
 
     return () => {
       window.removeEventListener("blur", handleBlur);
@@ -161,7 +146,7 @@ export function SecureExamShield({
       document.removeEventListener("selectstart", blockEvent, true);
       document.removeEventListener("dragstart", blockEvent, true);
       window.removeEventListener("keydown", handleKeyDown, true);
-      window.removeEventListener("keyup", handleKeyUp, true);
+      cancelAnimationFrame(checkFullscreen);
     };
   }, [active, requireFullscreen, enableBlurShield]);
 
@@ -171,7 +156,7 @@ export function SecureExamShield({
       setNeedsFullscreen(false);
       setIsBlurred(false);
     } catch {
-      setNeedsFullscreen(false);
+      setNeedsFullscreen(true);
     }
   };
 
@@ -186,6 +171,7 @@ export function SecureExamShield({
 
       {/* Main exam content */}
       <div
+        inert={maskContent}
         className={`transition-all duration-150 ${
           maskContent ? "blur-xl pointer-events-none" : ""
         }`}
@@ -197,9 +183,9 @@ export function SecureExamShield({
       {enableBlurShield && isBlurred && !needsFullscreen && (
         <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-900/20">
           <div className="bg-white border border-slate-200 rounded-2xl px-6 py-4 shadow-md text-center space-y-1">
-            <p className="text-sm font-bold text-slate-900">Assessment Paused</p>
+            <p className="text-sm font-bold text-slate-900">Assessment Hidden</p>
             <p className="text-xs text-slate-500">
-              Click inside the exam window in full width to continue.
+              Return to the exam window to continue. Your timer keeps running.
             </p>
           </div>
         </div>
@@ -231,8 +217,7 @@ export function SecureExamShield({
 }
 
 /**
- * Renders question text onto a clean, responsive HTML5 Canvas so DOM-scraping
- * AI browser extensions and Inspect Element cannot extract text.
+ * Renders the prompt on canvas with an accessible text alternative.
  */
 export function CanvasQuestionText({
   text,
@@ -250,7 +235,7 @@ export function CanvasQuestionText({
     if (!canvas || !container) return;
 
     const dpr = window.devicePixelRatio || 1;
-    const width = Math.max(240, container.clientWidth);
+    const width = Math.max(1, container.clientWidth);
     const lineHeight = Math.round(fontSize * 1.55);
     const font = `700 ${fontSize}px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
 
@@ -290,7 +275,7 @@ export function CanvasQuestionText({
     ctx.fillStyle = "#0f172a";
     ctx.textBaseline = "top";
     lines.forEach((line, i) => {
-      ctx.fillText(line, 2, 4 + i * lineHeight);
+      ctx.fillText(line, 2, 4 + i * lineHeight, Math.max(1, width - 4));
     });
   }, [text, fontSize]);
 
@@ -306,7 +291,7 @@ export function CanvasQuestionText({
 
   return (
     <div ref={containerRef} className="w-full min-w-0">
-      <canvas ref={canvasRef} className="block max-w-full" />
+      <canvas ref={canvasRef} className="block max-w-full" role="img" aria-label={text}>{text}</canvas>
     </div>
   );
 }

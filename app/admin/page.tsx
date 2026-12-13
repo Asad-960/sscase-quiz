@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { QuizRecord, SubjectRecord, UserProfile } from "@/lib/supabase";
@@ -67,7 +67,7 @@ export default function SuperAdminConsole() {
   const [editPhone, setEditPhone] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
 
-  const loadOverview = async () => {
+  const loadOverview = useCallback(async () => {
     const res = await getAdminOverviewAction();
     if (!res.ok) {
       router.replace("/");
@@ -77,7 +77,7 @@ export default function SuperAdminConsole() {
     setStudents(res.students || []);
     setSubjects(res.subjects || []);
     setQuizzes(res.quizzes || []);
-  };
+  }, [router]);
 
   useEffect(() => {
     async function init() {
@@ -90,7 +90,7 @@ export default function SuperAdminConsole() {
       setLoading(false);
     }
     init();
-  }, [router]);
+  }, [router, loadOverview]);
 
   const openCreateModal = (role: "teacher" | "student") => {
     setCreateModalRole(role);

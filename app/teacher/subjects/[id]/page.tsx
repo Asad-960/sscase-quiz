@@ -1,9 +1,10 @@
 "use client";
 import { Suspense } from "react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import * as XLSX from "xlsx";
+import { importQuestions } from "@/lib/question-import";
 import {
   QuestionItem,
   QuizRecord,
@@ -72,7 +73,8 @@ function TeacherSubjectDetailPageInner() {
   const [subject, setSubject] = useState<SubjectRecord | null>(null);
   const [quizzes, setQuizzes] = useState<QuizRecord[]>([]);
   const [enrollments, setEnrollments] = useState<SubjectEnrollmentRecord[]>([]);
-  const [gradebookRows, setGradebookRows] = useState<Record<string, unknown>[]>([]);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
 
   const [activeTab, setActiveTab] = useState<"quizzes" | "create" | "students">("quizzes");
   const [copiedInvite, setCopiedInvite] = useState(false);
@@ -81,7 +83,8 @@ function TeacherSubjectDetailPageInner() {
 
   // Quiz Uploader State
   const [quizTitle, setQuizTitle] = useState("");
-  const [adminCode, setAdminCode] = useState("monitor2026");
+  const [importing, setImporting] = useState(false);
+  const [adminCode, setAdminCode] = useState("");
   const [questions, setQuestions] = useState<QuestionItem[]>([]);
   const [fileName, setFileName] = useState("");
   const [parseError, setParseError] = useState("");
@@ -104,7 +107,7 @@ function TeacherSubjectDetailPageInner() {
   const [closesAt, setClosesAt] = useState("");
   const [publishing, setPublishing] = useState(false);
 
-  const loadSubjectData = async (token: string) => {
+  const loadSubjectData = useCallback(async (token: string) => {
     const res = await getTeacherSubjectDetailAction(token, id);
     if (!res.ok || !res.subject) {
       router.replace("/teacher");
@@ -113,8 +116,7 @@ function TeacherSubjectDetailPageInner() {
     setSubject(res.subject);
     setQuizzes(res.quizzes || []);
     setEnrollments(res.enrollments || []);
-    setGradebookRows(res.gradebookRows || []);
-  };
+  }, [id, router]);
 
   useEffect(() => {
     async function init() {
@@ -133,7 +135,7 @@ function TeacherSubjectDetailPageInner() {
     }
 
     if (id) init();
-  }, [id, router]);
+  }, [id, router, loadSubjectData]);
 
   const copyInviteLink = () => {
     if (!subject) return;
@@ -166,17 +168,29 @@ function TeacherSubjectDetailPageInner() {
     }
   };
 
-  const handleExportGradebook = () => {
-    if (!subject) return;
-    const ws = XLSX.utils.json_to_sheet(
-      gradebookRows.length > 0
-        ? gradebookRows
-        : [{ Notice: "No students enrolled in this subject yet." }]
-    );
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Subject_Gradebook");
-    const safeName = (subject.course_code || subject.title).replace(/[^a-zA-Z0-9_-]/g, "_");
-    XLSX.writeFile(wb, `${safeName}_Gradebook.xlsx`);
+  const handleExportGradebook = async () => {
+    if (!subject || exporting) return;
+    setExporting(true);
+    setExportError("");
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const result = await getTeacherSubjectDetailAction(session?.access_token || "", subject.id);
+      if (!result.ok || !result.gradebookRows) {
+        setExportError(result.error || "Unable to load current grades.");
+        return;
+      }
+      const ws = XLSX.utils.json_to_sheet(result.gradebookRows.length
+        ? result.gradebookRows
+        : [{ Notice: "No students enrolled in this subject yet." }]);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Subject_Gradebook");
+      const safeName = (subject.course_code || subject.title).replace(/[^a-zA-Z0-9_-]/g, "_");
+      XLSX.writeFile(wb, `${safeName}_Gradebook.xlsx`);
+    } catch {
+      setExportError("Unable to export the gradebook. Please try again.");
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleToggleQuizSetting = async (
@@ -234,103 +248,22 @@ function TeacherSubjectDetailPageInner() {
     await loadSubjectData(accessToken);
   };
 
-  const normalizeAnswer = (raw: string, options: string[]) => {
-    const trimmed = raw.trim();
-    const letterIndex: Record<string, number> = { A: 0, B: 1, C: 2, D: 3 };
-    const idx = letterIndex[trimmed.toUpperCase()];
-    if (idx !== undefined && options[idx]) return options[idx];
-    return trimmed;
-  };
-
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
+    e.target.value = "";
     setFileName(file.name);
     setParseError("");
-
-    const isJson = file.name.toLowerCase().endsWith(".json");
-
-    if (isJson) {
-      const reader = new FileReader();
-      reader.onload = (evt) => {
-        try {
-          const raw = JSON.parse(String(evt.target?.result || "[]"));
-          const list = Array.isArray(raw) ? raw : raw.questions;
-          if (!Array.isArray(list)) throw new Error("JSON must be an array of question objects.");
-
-          const parsed: QuestionItem[] = [];
-          for (const item of list) {
-            const qText = String(item.question || "").trim();
-            const opts = Array.isArray(item.options)
-              ? item.options.map((o: unknown) => String(o).trim()).filter(Boolean)
-              : [item.optionA, item.optionB, item.optionC, item.optionD]
-                  .map((o) => (o !== undefined ? String(o).trim() : ""))
-                  .filter(Boolean);
-            const rawAns = String(item.correctAnswer ?? item.answer ?? "").trim();
-            const rawExp = item.explanation ?? item.note ?? item.notes;
-
-            if (!qText || opts.length < 2 || !rawAns) continue;
-            parsed.push({
-              question: qText,
-              options: opts,
-              correctAnswer: normalizeAnswer(rawAns, opts),
-              explanation:
-                rawExp !== undefined && rawExp !== null && String(rawExp).trim() !== ""
-                  ? String(rawExp).trim()
-                  : undefined,
-            });
-          }
-
-          if (parsed.length === 0) throw new Error("No valid questions found in JSON file.");
-          setQuestions(parsed);
-          setQuestionCount(Math.min(30, parsed.length));
-        } catch (err: unknown) {
-          setQuestions([]);
-          setParseError(err instanceof Error ? err.message : "Invalid JSON file.");
-        }
-      };
-      reader.readAsText(file);
-    } else {
-      const reader = new FileReader();
-      reader.onload = (evt) => {
-        try {
-          const buffer = evt.target?.result;
-          const workbook = XLSX.read(buffer, { type: "array" });
-          const sheet = workbook.Sheets[workbook.SheetNames[0]];
-          const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1 });
-
-          const parsed: QuestionItem[] = [];
-          for (let i = 1; i < rows.length; i++) {
-            const row = rows[i];
-            if (!row || !row[0]) continue;
-
-            const qText = String(row[0]).trim();
-            const opts = [row[1], row[2], row[3], row[4]]
-              .map((cell) => (cell !== undefined && cell !== null ? String(cell).trim() : ""))
-              .filter(Boolean);
-            const rawCorrect = row[5] !== undefined && row[5] !== null ? String(row[5]).trim() : "";
-            const explanation =
-              row[6] !== undefined && row[6] !== null ? String(row[6]).trim() : undefined;
-
-            if (opts.length < 2 || !rawCorrect) continue;
-            parsed.push({
-              question: qText,
-              options: opts,
-              correctAnswer: normalizeAnswer(rawCorrect, opts),
-              explanation: explanation || undefined,
-            });
-          }
-
-          if (parsed.length === 0) throw new Error("No valid rows found in spreadsheet.");
-          setQuestions(parsed);
-          setQuestionCount(Math.min(30, parsed.length));
-        } catch (err: unknown) {
-          setQuestions([]);
-          setParseError(err instanceof Error ? err.message : "Failed to parse spreadsheet.");
-        }
-      };
-      reader.readAsArrayBuffer(file);
+    setQuestions([]);
+    setImporting(true);
+    try {
+      const parsed = await importQuestions(file);
+      setQuestions(parsed);
+      setQuestionCount(Math.min(30, parsed.length));
+    } catch (error) {
+      setParseError(error instanceof Error ? error.message : "Unable to read the question file.");
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -387,7 +320,7 @@ function TeacherSubjectDetailPageInner() {
     const res = await createSubjectQuizAction(accessToken, {
       subject_id: subject.id,
       title: quizTitle.trim(),
-      admin_code: adminCode.trim() || "monitor2026",
+      admin_code: adminCode.trim(),
       questions,
       opens_at: opensAt ? new Date(opensAt).toISOString() : null,
       closes_at: closesAt ? new Date(closesAt).toISOString() : null,
@@ -462,12 +395,14 @@ function TeacherSubjectDetailPageInner() {
 
           <button
             onClick={handleExportGradebook}
+            disabled={exporting}
             className="text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition"
           >
-            <Download className="w-3.5 h-3.5" /> Export Subject Gradebook (.xlsx)
+            <Download className="w-3.5 h-3.5" /> {exporting ? "Exporting…" : "Export Subject Gradebook (.xlsx)"}
           </button>
         </div>
       </header>
+      {exportError && <p role="alert" className="mx-auto max-w-7xl px-4 pt-3 text-sm text-rose-700">{exportError}</p>}
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         {/* Subject Banner & Invite Controls */}
@@ -756,6 +691,7 @@ function TeacherSubjectDetailPageInner() {
                     type="file"
                     accept=".json,.xlsx,.xls,.csv"
                     onChange={handleFileUpload}
+                    disabled={importing}
                     className="hidden"
                   />
                 </label>
@@ -943,6 +879,7 @@ function TeacherSubjectDetailPageInner() {
                     </label>
                     <input
                       value={adminCode}
+                      placeholder="Leave blank to generate"
                       onChange={(e) => setAdminCode(e.target.value)}
                       className="w-full border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl px-3.5 py-2 text-sm"
                     />
@@ -1079,7 +1016,7 @@ function TeacherSubjectDetailPageInner() {
                 <button
                   type="button"
                   onClick={handlePublishQuiz}
-                  disabled={publishing || questions.length === 0}
+                  disabled={publishing || importing || questions.length === 0}
                   className="w-full bg-blue-950 hover:bg-blue-900 disabled:opacity-40 text-white font-semibold py-3 rounded-xl text-sm transition"
                 >
                   {publishing ? "Publishing Assessment..." : "Publish to Subject"}

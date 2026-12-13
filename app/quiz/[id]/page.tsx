@@ -43,6 +43,7 @@ function StudentExamPortalInner() {
     currentQ: number;
     totalQ: number;
     secondsLeft: number | null;
+    canResume: boolean;
   } | null>(null);
 
   const [attemptId, setAttemptId] = useState<string | null>(null);
@@ -50,7 +51,8 @@ function StudentExamPortalInner() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
-  const [tabSwitches, setTabSwitches] = useState(0);
+  const [saveStatus, setSaveStatus] = useState<"saved" | "saving" | "offline">("saved");
+  const [deadline, setDeadline] = useState<number | null>(null);
   const [startError, setStartError] = useState("");
   const [submitError, setSubmitError] = useState("");
   const [starting, setStarting] = useState(false);
@@ -72,6 +74,9 @@ function StudentExamPortalInner() {
   const tabSwitchesRef = useRef(0);
   const submittedRef = useRef(false);
   const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSave = useRef<{ displayAnswers: Record<number, string>; currentQ: number; tabSwitches: number } | null>(null);
+  const savingRef = useRef(false);
+  const nextAutoSubmit = useRef(0);
 
   useEffect(() => {
     answersRef.current = answers;
@@ -109,52 +114,86 @@ function StudentExamPortalInner() {
         if (!allowRetakes || !isRetakeQuery) {
           setFinalScore(res.latestCompleted.score);
           setTotalAnsweredQuestions(res.latestCompleted.totalQ);
-          setTabSwitches(res.latestCompleted.tabSwitches);
           setGradedList(res.latestCompleted.gradedList || []);
           setFinished(true);
         }
       }
     }
 
-    if (id) initPortal();
+    if (id) void initPortal().catch(() => setAccessError("Unable to load this assessment. Refresh to try again."));
   }, [id, router, isRetakeQuery]);
+
+  const flushAutosave = useCallback(async () => {
+    const draft = pendingSave.current;
+    if (!attemptId || !draft || submittedRef.current || savingRef.current) return;
+    savingRef.current = true;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) throw new Error("Session unavailable");
+      const result = await autosaveAttemptProgressAction(session.access_token, { attemptId, ...draft });
+      if (result.closed) {
+        pendingSave.current = null;
+        setDeadline(performance.now());
+      } else if (result.ok && pendingSave.current === draft) {
+        pendingSave.current = null;
+        try { sessionStorage.removeItem(`quiz-draft:${attemptId}`); } catch { /* Storage is optional. */ }
+        setSaveStatus("saved");
+      } else if (!result.ok) {
+        setSaveStatus("offline");
+      }
+    } catch {
+      setSaveStatus("offline");
+    } finally {
+      savingRef.current = false;
+    }
+  }, [attemptId]);
 
   const scheduleAutosave = useCallback(
     (nextAnswers: Record<number, string>, nextIdx: number, nextTabs: number) => {
-      if (!attemptId || !accessToken || submittedRef.current) return;
+      if (!attemptId || submittedRef.current) return;
+      const draft = { displayAnswers: nextAnswers, currentQ: nextIdx + 1, tabSwitches: nextTabs };
+      pendingSave.current = draft;
+      setSaveStatus("saving");
+      if (quiz?.settings.allowResume !== false) {
+        try { sessionStorage.setItem(`quiz-draft:${attemptId}`, JSON.stringify(draft)); } catch { /* Storage is optional. */ }
+      }
       if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
-
-      autosaveTimerRef.current = setTimeout(() => {
-        autosaveAttemptProgressAction(accessToken, {
-          attemptId,
-          currentQ: nextIdx + 1,
-          displayAnswers: nextAnswers,
-          tabSwitches: nextTabs,
-        });
-      }, 350);
+      autosaveTimerRef.current = setTimeout(() => void flushAutosave(), 250);
     },
-    [attemptId, accessToken]
+    [attemptId, flushAutosave, quiz?.settings.allowResume]
   );
+
+  useEffect(() => {
+    if (!attemptId || finished) return;
+    const refresh = () => void flushAutosave();
+    const retry = setInterval(refresh, 2500);
+    window.addEventListener("online", refresh);
+    window.addEventListener("pagehide", refresh);
+    return () => {
+      clearInterval(retry);
+      if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("pagehide", refresh);
+    };
+  }, [attemptId, finished, flushAutosave]);
 
   // Silent background integrity counter (never shown to student during the exam)
   const handleSilentViolation = useCallback(() => {
-    if (!attemptId || finished || !quiz?.settings.trackTabSwitches) return;
+    if (!attemptId || finished || !quiz?.settings.trackTabSwitches || submittedRef.current) return;
     const nextCount = tabSwitchesRef.current + 1;
     tabSwitchesRef.current = nextCount;
-    setTabSwitches(nextCount);
     scheduleAutosave(answersRef.current, currentIndexRef.current, nextCount);
   }, [attemptId, finished, quiz?.settings.trackTabSwitches, scheduleAutosave]);
 
   const handleSelectOption = useCallback(
     (qDisplayIdx: number, optText: string) => {
-      setAnswers((prev) => {
-        const updated = { ...prev, [qDisplayIdx]: optText };
-        answersRef.current = updated;
-        scheduleAutosave(updated, currentIndexRef.current, tabSwitchesRef.current);
-        return updated;
-      });
+      if (submittedRef.current || (deadline !== null && performance.now() >= deadline)) return;
+      const updated = { ...answersRef.current, [qDisplayIdx]: optText };
+      answersRef.current = updated;
+      setAnswers(updated);
+      scheduleAutosave(updated, currentIndexRef.current, tabSwitchesRef.current);
     },
-    [scheduleAutosave]
+    [deadline, scheduleAutosave]
   );
 
   const handleResetForRetake = () => {
@@ -164,7 +203,10 @@ function StudentExamPortalInner() {
     setAnswers({});
     setCurrentIndex(0);
     setSecondsLeft(null);
-    setTabSwitches(0);
+    setDeadline(null);
+    nextAutoSubmit.current = 0;
+    pendingSave.current = null;
+    setSaveStatus("saved");
     setExplanationOpen({});
     setExplanationCache({});
     setLoadingExplanation({});
@@ -188,19 +230,21 @@ function StudentExamPortalInner() {
     if (explanationCache[canonicalQIndex] !== undefined) return;
 
     setLoadingExplanation((prev) => ({ ...prev, [canonicalQIndex]: true }));
-    const res = await getQuestionExplanationAction(accessToken, {
-      attemptId,
-      qIndex: canonicalQIndex,
-    });
+    const res = await (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        return await getQuestionExplanationAction(session?.access_token || "", { attemptId, qIndex: canonicalQIndex });
+      } catch {
+        return { ok: false, error: "Connection lost. Close and reopen the explanation to retry." } as const;
+      }
+    })();
     setLoadingExplanation((prev) => ({ ...prev, [canonicalQIndex]: false }));
 
-    if (res.ok && res.explanation) {
+    if (res.ok && "explanation" in res && res.explanation) {
       setExplanationCache((prev) => ({ ...prev, [canonicalQIndex]: res.explanation! }));
     } else {
-      setExplanationCache((prev) => ({
-        ...prev,
-        [canonicalQIndex]: res.error || "Explanation unavailable.",
-      }));
+      setExplanationOpen((prev) => ({ ...prev, [displayIdx]: false }));
+      setSubmitError(res.error || "Explanation unavailable. Try opening it again.");
     }
   };
 
@@ -211,26 +255,46 @@ function StudentExamPortalInner() {
     setSubmitError("");
     submittedRef.current = false;
 
-    const res = await startOrResumeAttemptAction(accessToken, quiz.id);
+    const requestedFullscreen = Boolean(quiz.settings.fullscreenBlurShield);
+    const res = await (async () => {
+      if (requestedFullscreen && !document.fullscreenElement) {
+        try {
+          await document.documentElement.requestFullscreen();
+        } catch {
+          return { ok: false, error: "Allow fullscreen or open the exam in a browser with fullscreen support." } as const;
+        }
+      }
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        return await startOrResumeAttemptAction(session?.access_token || "", quiz.id);
+      } catch {
+        return { ok: false, error: "Connection lost. Try opening the assessment again." } as const;
+      }
+    })();
     setStarting(false);
 
-    if (!res.ok || !res.attemptId || !res.questions) {
+    if (!res.ok || !("attemptId" in res) || !res.attemptId || !res.questions) {
+      if (requestedFullscreen && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
       setStartError(res.error || "Unable to start assessment session.");
       return;
     }
 
-    const useFullscreenBlur = Boolean(quiz.settings.fullscreenBlurShield);
-    if (useFullscreenBlur) {
+    let restored = res.restoredAnswers || {};
+    let restoredIdx = res.currentIndex ?? 0;
+    let restoredTabs = res.tabSwitches ?? 0;
+    if (res.mode === "resumed" && quiz.settings.allowResume !== false) {
       try {
-        await document.documentElement.requestFullscreen();
-      } catch {
-        // Proceed smoothly if browser restricts fullscreen
-      }
+        const rawDraft = sessionStorage.getItem(`quiz-draft:${res.attemptId}`);
+        if (rawDraft) {
+          const draft = JSON.parse(rawDraft) as NonNullable<typeof pendingSave.current>;
+          restored = draft.displayAnswers;
+          restoredIdx = Math.max(0, Math.min(res.questions.length - 1, draft.currentQ - 1));
+          restoredTabs = Math.max(restoredTabs, draft.tabSwitches);
+          pendingSave.current = { displayAnswers: restored, currentQ: restoredIdx + 1, tabSwitches: restoredTabs };
+          setSaveStatus("saving");
+        }
+      } catch { /* Fall back to the server's saved progress. */ }
     }
-
-    const restored = res.restoredAnswers || {};
-    const restoredIdx = res.currentIndex ?? 0;
-    const restoredTabs = res.tabSwitches ?? 0;
 
     answersRef.current = restored;
     currentIndexRef.current = restoredIdx;
@@ -240,11 +304,11 @@ function StudentExamPortalInner() {
     setTotalAnsweredQuestions(res.questions.length);
     setCurrentIndex(restoredIdx);
     setAnswers(restored);
-    setTabSwitches(restoredTabs);
     setExplanationOpen({});
     setExplanationCache({});
     setAttemptId(res.attemptId);
     setSecondsLeft(res.secondsLeft ?? null);
+    setDeadline(res.secondsLeft == null ? null : performance.now() + res.secondsLeft * 1000);
   };
 
   const executeFinalSubmit = useCallback(async () => {
@@ -256,15 +320,24 @@ function StudentExamPortalInner() {
 
     if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
 
-    const res = await submitStudentAttemptAction(accessToken, {
-      attemptId,
-      displayAnswers: answersRef.current,
-      tabSwitches: tabSwitchesRef.current,
-    });
+    const res = await (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        return await submitStudentAttemptAction(session?.access_token || "", {
+          attemptId,
+          displayAnswers: answersRef.current,
+          tabSwitches: tabSwitchesRef.current,
+        });
+      } catch {
+        return { ok: false, error: "Submission could not be confirmed. Reconnect and try again." } as const;
+      }
+    })();
 
     setSubmitting(false);
 
-    if (res.ok) {
+    if (res.ok && "score" in res) {
+      pendingSave.current = null;
+      try { sessionStorage.removeItem(`quiz-draft:${attemptId}`); } catch { /* Storage is optional. */ }
       if (document.fullscreenElement) {
         document.exitFullscreen().catch(() => {});
       }
@@ -278,26 +351,67 @@ function StudentExamPortalInner() {
     }
   }, [attemptId, accessToken, activeQuestions.length]);
 
+  const finishSavedAttempt = async () => {
+    if (!resumableMeta || starting) return;
+    if (!window.confirm("Submit your saved answers and finish the previous attempt?")) return;
+    setStarting(true);
+    setStartError("");
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const result = await submitStudentAttemptAction(session?.access_token || "", {
+        attemptId: resumableMeta.id,
+        displayAnswers: {},
+        tabSwitches: 0,
+        useSavedResponses: true,
+      });
+      if (!result.ok) {
+        setStartError(result.error || "Unable to finish your previous attempt.");
+        return;
+      }
+      try { sessionStorage.removeItem(`quiz-draft:${resumableMeta.id}`); } catch { /* Storage is optional. */ }
+      setResumableMeta(null);
+      setFinalScore(result.score ?? 0);
+      setTotalAnsweredQuestions(result.totalQ ?? resumableMeta.totalQ);
+      setGradedList(result.gradedList ?? []);
+      setFinished(true);
+    } catch {
+      setStartError("Submission could not be confirmed. Reconnect and try again.");
+    } finally {
+      setStarting(false);
+    }
+  };
+
   const requestSubmitWithCheck = useCallback(() => {
+    if (deadline !== null && performance.now() >= deadline) {
+      void executeFinalSubmit();
+      return;
+    }
     const unanswered = activeQuestions.filter((_, idx) => !answersRef.current[idx]).length;
     if (unanswered > 0) {
       setShowUnansweredConfirm(true);
       return;
     }
     executeFinalSubmit();
-  }, [activeQuestions, executeFinalSubmit]);
+  }, [activeQuestions, deadline, executeFinalSubmit]);
 
   useEffect(() => {
-    if (secondsLeft === null || finished || !attemptId) return;
-    if (secondsLeft <= 0) {
-      executeFinalSubmit();
-      return;
-    }
-    const timer = setInterval(() => {
-      setSecondsLeft((s) => (s !== null ? Math.max(0, s - 1) : null));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [secondsLeft, finished, attemptId, executeFinalSubmit]);
+    if (deadline === null || finished || !attemptId) return;
+    const updateTimer = () => {
+      const remaining = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
+      setSecondsLeft(remaining);
+      const now = performance.now();
+      if (remaining === 0 && now >= nextAutoSubmit.current) {
+        nextAutoSubmit.current = now + 3000;
+        void executeFinalSubmit();
+      }
+    };
+    const timer = setInterval(updateTimer, 250);
+    document.addEventListener("visibilitychange", updateTimer);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", updateTimer);
+    };
+  }, [deadline, finished, attemptId, executeFinalSubmit]);
 
   const goToQuestionIndex = useCallback(
     (nextIdx: number) => {
@@ -324,7 +438,11 @@ function StudentExamPortalInner() {
     if (!currentQ) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat ||
+          showUnansweredConfirm || !document.hasFocus() ||
+          (quiz.settings.fullscreenBlurShield && !document.fullscreenElement)) return;
+      const target = e.target instanceof HTMLElement ? e.target : null;
+      if (target?.closest("input, textarea, select, [contenteditable]")) return;
       const key = e.key.toUpperCase();
       const map: Record<string, number> = {
         "1": 0,
@@ -342,7 +460,7 @@ function StudentExamPortalInner() {
       };
       if (map[key] !== undefined && currentQ.options[map[key]]) {
         handleSelectOption(currentIndex, currentQ.options[map[key]]);
-      } else if (e.key === "Enter" && answersRef.current[currentIndex]) {
+      } else if (e.key === "Enter" && !target?.closest("button, a") && answersRef.current[currentIndex]) {
         e.preventDefault();
         handleNext();
       }
@@ -353,7 +471,8 @@ function StudentExamPortalInner() {
   }, [
     attemptId,
     finished,
-    quiz?.settings.oneAtATime,
+    quiz,
+    showUnansweredConfirm,
     activeQuestions,
     currentIndex,
     handleSelectOption,
@@ -491,6 +610,7 @@ function StudentExamPortalInner() {
   // 2. PRE-EXAM BRIEFING / RESUME SCREEN
   if (!attemptId) {
     const avail = isQuizAvailableNow(quiz);
+    const finishSaved = Boolean(resumableMeta && (!resumableMeta.canResume || !avail.available));
     return (
       <main className="min-h-screen bg-slate-50 text-slate-900 flex items-center justify-center p-4">
         <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-7 shadow-xs space-y-6">
@@ -504,7 +624,7 @@ function StudentExamPortalInner() {
               {quiz.settings.timerMinutes > 0
                 ? `${quiz.settings.timerMinutes} Minutes`
                 : "Untimed"}
-              {quiz.settings.allowResume ? " • Auto-Save Resume" : ""}
+              {quiz.settings.allowResume !== false ? " • Auto-Save Resume" : ""}
             </p>
           </div>
 
@@ -521,6 +641,7 @@ function StudentExamPortalInner() {
                   : ""}
                 ).
               </p>
+              {finishSaved && <p>To close this attempt, submit the answers saved on the server.</p>}
             </div>
           )}
 
@@ -553,8 +674,8 @@ function StudentExamPortalInner() {
               Back
             </Link>
             <button
-              onClick={startOrResumeQuiz}
-              disabled={!avail.available || starting}
+              onClick={finishSaved ? finishSavedAttempt : startOrResumeQuiz}
+              disabled={(!avail.available && !finishSaved) || starting}
               className={`flex-1 font-semibold py-3 rounded-xl text-sm text-white transition ${
                 resumableMeta
                   ? "bg-amber-600 hover:bg-amber-500 disabled:opacity-40"
@@ -562,7 +683,9 @@ function StudentExamPortalInner() {
               }`}
             >
               {starting
-                ? "Restoring Session..."
+                ? "Please wait…"
+                : finishSaved
+                ? "Submit Saved Answers"
                 : resumableMeta
                 ? "Resume Assessment"
                 : avail.available
@@ -579,6 +702,12 @@ function StudentExamPortalInner() {
   const explanationsAllowed = Boolean(quiz.settings.allowExplanation);
   const answeredCount = activeQuestions.filter((_, idx) => Boolean(answers[idx])).length;
   const unansweredCount = activeQuestions.length - answeredCount;
+  const saveIndicator = (
+    <p role="status" className={saveStatus === "offline" ? "text-xs text-amber-800" : "text-xs text-slate-500"}>
+      {saveStatus === "offline" ? "Answers are waiting to sync. Check your connection."
+        : saveStatus === "saving" ? "Saving answers…" : "Answers saved"}
+    </p>
+  );
 
   // 3. ALL-AT-ONCE MODE
   if (!quiz.settings.oneAtATime) {
@@ -608,8 +737,9 @@ function StudentExamPortalInner() {
               )}
             </div>
 
+            {saveIndicator}
             {submitError && (
-              <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 px-4 py-3 rounded-xl">
+              <div role="alert" className="text-xs text-rose-700 bg-rose-50 border border-rose-200 px-4 py-3 rounded-xl">
                 {submitError}
               </div>
             )}
@@ -649,6 +779,7 @@ function StudentExamPortalInner() {
                         <button
                           key={oIdx}
                           type="button"
+                          aria-pressed={answers[idx] === opt}
                           onClick={() => handleSelectOption(idx, opt)}
                           className={`w-full text-left px-4 py-2.5 rounded-xl border text-sm transition select-none ${
                             answers[idx] === opt
@@ -747,8 +878,9 @@ function StudentExamPortalInner() {
             isSplitOpen ? "max-w-5xl" : "max-w-2xl"
           }`}
         >
+          {saveIndicator}
           {submitError && (
-            <div className="text-xs text-rose-700 bg-rose-50 border border-rose-200 px-4 py-3 rounded-xl">
+            <div role="alert" className="text-xs text-rose-700 bg-rose-50 border border-rose-200 px-4 py-3 rounded-xl">
               {submitError}
             </div>
           )}
@@ -786,6 +918,8 @@ function StudentExamPortalInner() {
                 <button
                   key={idx}
                   type="button"
+                  aria-current={isCurrent ? "step" : undefined}
+                  aria-label={`Question ${idx + 1}${isAnswered ? ", answered" : ""}`}
                   onClick={() => goToQuestionIndex(idx)}
                   className={`w-7 h-7 rounded-lg text-[11px] font-bold tabular-nums transition border ${
                     isCurrent
@@ -850,6 +984,7 @@ function StudentExamPortalInner() {
                       <button
                         key={idx}
                         type="button"
+                        aria-pressed={selected}
                         onClick={() => handleSelectOption(currentIndex, opt)}
                         className={`w-full text-left px-4 py-3.5 rounded-xl border text-sm transition flex items-center gap-3.5 select-none ${
                           selected

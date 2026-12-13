@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { AttemptRecord, QuizRecord, SubjectRecord, UserProfile, supabase } from "@/lib/supabase";
 import { getStudentSubjectQuizzesAction } from "@/app/actions";
-import { isQuizAvailableNow } from "@/lib/quiz-engine";
+import { isAttemptExpired, isQuizAvailableNow } from "@/lib/quiz-engine";
 import {
   ArrowLeft,
   ArrowRight,
@@ -25,6 +25,12 @@ function StudentSubjectQuizzesInner() {
   const [subject, setSubject] = useState<SubjectRecord | null>(null);
   const [quizzes, setQuizzes] = useState<QuizRecord[]>([]);
   const [attempts, setAttempts] = useState<AttemptRecord[]>([]);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     async function init() {
@@ -112,13 +118,12 @@ function StudentSubjectQuizzesInner() {
               const inProgress = quizAttempts.find((a) => a.status === "in_progress");
               const completed = quizAttempts.filter((a) => a.status === "completed");
               const latestCompleted = completed[0];
-              const avail = isQuizAvailableNow(qz);
+              const avail = isQuizAvailableNow(qz, now);
 
               const hasValidResume =
                 Boolean(inProgress) &&
-                Boolean(qz.settings.allowResume) &&
-                (!inProgress?.expires_at ||
-                  new Date(inProgress.expires_at).getTime() > Date.now());
+                qz.settings.allowResume !== false &&
+                !isAttemptExpired(inProgress?.expires_at, now);
 
               return (
                 <div
@@ -146,7 +151,7 @@ function StudentSubjectQuizzesInner() {
                       {qz.settings.timerMinutes > 0
                         ? `${qz.settings.timerMinutes} Minutes`
                         : "Untimed"}
-                      {qz.settings.allowResume ? " • Resumable" : ""}
+                      {qz.settings.allowResume !== false ? " • Resumable" : ""}
                       {qz.settings.allowRetakes ? " • Retakes Allowed" : ""}
                     </p>
                   </div>

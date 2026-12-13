@@ -1,4 +1,4 @@
-import {
+import type {
   AttemptRecord,
   GradedAnswer,
   QuestionItem,
@@ -180,30 +180,61 @@ export function reconstructAttemptAnswers(
   attempt: AttemptRecord,
   questions: QuestionItem[]
 ): GradedAnswer[] {
-  if (Array.isArray(attempt.order_map) && attempt.order_map.length > 0) {
-    return gradeCompactAttempt(
-      questions,
-      attempt.order_map,
-      Array.isArray(attempt.opt_orders) ? attempt.opt_orders : [],
-      Array.isArray(attempt.responses) ? attempt.responses : []
-    ).gradedList;
-  }
-
   if (Array.isArray(attempt.answers) && attempt.answers.length > 0) {
     return attempt.answers;
   }
 
-  return [];
+  return gradeSavedAttempt(attempt, questions).gradedList;
+}
+
+export function gradeSavedAttempt(attempt: AttemptRecord, questions: QuestionItem[]) {
+  return gradeCompactAttempt(
+    attempt.question_snapshot ?? questions,
+    attempt.order_map ?? [],
+    attempt.opt_orders ?? [],
+    attempt.responses ?? []
+  );
+}
+
+export function responsesForSubmission(
+  attempt: AttemptRecord,
+  questions: QuestionItem[],
+  submission?: { receivedAt: number; displayAnswers: Record<number, string> }
+) {
+  if (!submission || isAttemptExpired(attempt.expires_at, submission.receivedAt)) {
+    return attempt.responses ?? [];
+  }
+  return mapDisplayAnswersToCompactResponses(
+    attempt.question_snapshot ?? questions,
+    attempt.order_map ?? [],
+    attempt.opt_orders ?? [],
+    submission.displayAnswers
+  );
+}
+
+export function getAttemptDeadline(startedAt: number, timerMinutes: number, closesAt: string | null) {
+  const timerDeadline = timerMinutes > 0 ? startedAt + timerMinutes * 60_000 : Infinity;
+  const parsedClose = closesAt ? Date.parse(closesAt) : NaN;
+  const deadline = Math.min(timerDeadline, Number.isFinite(parsedClose) ? parsedClose : Infinity);
+  return Number.isFinite(deadline) ? new Date(deadline).toISOString() : null;
+}
+
+export function isAttemptExpired(deadline: string | null | undefined, now: number) {
+  return Boolean(deadline && Date.parse(deadline) <= now);
+}
+
+export function remainingAttemptSeconds(deadline: string | null | undefined, now: number) {
+  return deadline ? Math.max(0, Math.ceil((Date.parse(deadline) - now) / 1000)) : null;
 }
 
 export function isQuizAvailableNow(
-  quiz: Pick<QuizRecord, "is_active" | "opens_at" | "closes_at">
+  quiz: Pick<QuizRecord, "is_active" | "opens_at" | "closes_at">,
+  now = Date.now()
 ): { available: boolean; reason?: string } {
   if (!quiz.is_active) {
     return { available: false, reason: "This assessment is currently closed by the instructor." };
   }
 
-  const now = Date.now();
   if (quiz.opens_at && new Date(quiz.opens_at).getTime() > now) {
     return {
       available: false,

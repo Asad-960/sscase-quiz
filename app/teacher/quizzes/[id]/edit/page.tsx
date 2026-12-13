@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import * as XLSX from "xlsx";
+import { importQuestions } from "@/lib/question-import";
 import { QuestionItem, QuizRecord, QuizSettings, supabase } from "@/lib/supabase";
 import { getQuizForEditAction, updateQuizFullAction } from "@/app/actions";
 import {
@@ -40,7 +40,8 @@ function GoogleFormsQuizEditorInner() {
   const [quiz, setQuiz] = useState<QuizRecord | null>(null);
 
   const [title, setTitle] = useState("");
-  const [adminCode, setAdminCode] = useState("monitor2026");
+  const [importing, setImporting] = useState(false);
+  const [adminCode, setAdminCode] = useState("");
   const [isActive, setIsActive] = useState(true);
   const [opensAt, setOpensAt] = useState("");
   const [closesAt, setClosesAt] = useState("");
@@ -81,7 +82,7 @@ function GoogleFormsQuizEditorInner() {
       const qz = res.quiz;
       setQuiz(qz);
       setTitle(qz.title);
-      setAdminCode(qz.admin_code || "monitor2026");
+      setAdminCode(qz.admin_code === "monitor2026" ? "" : qz.admin_code || "");
       setIsActive(Boolean(qz.is_active));
       setOpensAt(toLocalDatetimeInput(qz.opens_at));
       setClosesAt(toLocalDatetimeInput(qz.closes_at));
@@ -206,109 +207,19 @@ function GoogleFormsQuizEditorInner() {
     setQuestions((prev) => prev.filter((_, idx) => idx !== qIdx));
   };
 
-  const handleAppendFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAppendFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value = "";
-
-    const normalizeAnswer = (raw: string, opts: string[]) => {
-      const trimmed = raw.trim();
-      const map: Record<string, number> = { A: 0, B: 1, C: 2, D: 3, E: 4, F: 5 };
-      const idx = map[trimmed.toUpperCase()];
-      if (idx !== undefined && opts[idx]) return opts[idx];
-      return trimmed;
-    };
-
-    const isJson = file.name.toLowerCase().endsWith(".json");
-    if (isJson) {
-      const reader = new FileReader();
-      reader.onload = (evt) => {
-        try {
-          const raw = JSON.parse(String(evt.target?.result || "[]"));
-          const list = Array.isArray(raw) ? raw : raw.questions;
-          if (!Array.isArray(list)) throw new Error("Invalid JSON array.");
-          const added: QuestionItem[] = [];
-          for (const item of list) {
-            const qText = String(item.question || "").trim();
-            const opts = Array.isArray(item.options)
-              ? item.options.map((o: unknown) => String(o).trim()).filter(Boolean)
-              : [];
-            const ans = String(item.correctAnswer ?? item.answer ?? "").trim();
-            const exp = item.explanation ?? item.note ?? item.notes;
-            if (!qText || opts.length < 2 || !ans) continue;
-            added.push({
-              question: qText,
-              options: opts,
-              correctAnswer: normalizeAnswer(ans, opts),
-              explanation: exp ? String(exp).trim() : "",
-            });
-          }
-          if (added.length === 0) throw new Error("No valid questions found in JSON.");
-          setQuestions((prev) => [...prev, ...added]);
-          setBanner({ type: "ok", text: `Appended ${added.length} questions from ${file.name}.` });
-        } catch (err: unknown) {
-          setBanner({
-            type: "err",
-            text: err instanceof Error ? err.message : "Failed to parse JSON.",
-          });
-        }
-      };
-      reader.readAsText(file);
-    } else {
-      const reader = new FileReader();
-      reader.onload = (evt) => {
-        try {
-          const wb = XLSX.read(evt.target?.result, { type: "array" });
-          const sheet = wb.Sheets[wb.SheetNames[0]];
-          const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1 });
-          const added: QuestionItem[] = [];
-          for (let i = 1; i < rows.length; i++) {
-            const r = rows[i];
-            if (!r || !r[0]) continue;
-            const qText = String(r[0]).trim();
-            const col1 = r[1] !== undefined && r[1] !== null ? String(r[1]).trim() : "";
-
-            if (col1.includes("|")) {
-              const opts = col1
-                .split("|")
-                .map((o) => o.trim())
-                .filter(Boolean);
-              const rawAns = r[2] !== undefined && r[2] !== null ? String(r[2]).trim() : "";
-              const exp = r[3] !== undefined && r[3] !== null ? String(r[3]).trim() : "";
-              if (!qText || opts.length < 2 || !rawAns) continue;
-              added.push({
-                question: qText,
-                options: opts,
-                correctAnswer: normalizeAnswer(rawAns, opts),
-                explanation: exp,
-              });
-              continue;
-            }
-
-            const opts = [r[1], r[2], r[3], r[4]]
-              .map((c) => (c !== undefined && c !== null ? String(c).trim() : ""))
-              .filter(Boolean);
-            const rawAns = r[5] !== undefined && r[5] !== null ? String(r[5]).trim() : "";
-            const exp = r[6] !== undefined && r[6] !== null ? String(r[6]).trim() : "";
-            if (!qText || opts.length < 2 || !rawAns) continue;
-            added.push({
-              question: qText,
-              options: opts,
-              correctAnswer: normalizeAnswer(rawAns, opts),
-              explanation: exp,
-            });
-          }
-          if (added.length === 0) throw new Error("No valid rows found in spreadsheet.");
-          setQuestions((prev) => [...prev, ...added]);
-          setBanner({ type: "ok", text: `Appended ${added.length} questions from ${file.name}.` });
-        } catch (err: unknown) {
-          setBanner({
-            type: "err",
-            text: err instanceof Error ? err.message : "Failed to parse spreadsheet.",
-          });
-        }
-      };
-      reader.readAsArrayBuffer(file);
+    setImporting(true);
+    try {
+      const added = await importQuestions(file);
+      setQuestions((previous) => [...previous, ...added]);
+      setBanner({ type: "ok", text: `Appended ${added.length} questions from ${file.name}.` });
+    } catch (error) {
+      setBanner({ type: "err", text: error instanceof Error ? error.message : "Unable to read the question file." });
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -354,7 +265,7 @@ function GoogleFormsQuizEditorInner() {
     setSaving(true);
     const res = await updateQuizFullAction(accessToken, id, {
       title: title.trim(),
-      admin_code: adminCode.trim() || "monitor2026",
+      admin_code: adminCode.trim(),
       is_active: isActive,
       opens_at: opensAt ? new Date(opensAt).toISOString() : null,
       closes_at: closesAt ? new Date(closesAt).toISOString() : null,
@@ -372,6 +283,7 @@ function GoogleFormsQuizEditorInner() {
     }
 
     setQuestions(cleanedQuestions);
+    if (res.adminCode) setAdminCode(res.adminCode);
     setBanner({ type: "ok", text: "All quiz changes and questions saved successfully." });
   };
 
@@ -410,7 +322,7 @@ function GoogleFormsQuizEditorInner() {
           <button
             type="button"
             onClick={handleSaveAll}
-            disabled={saving}
+            disabled={saving || importing}
             className="bg-blue-950 hover:bg-blue-900 disabled:opacity-40 text-white text-xs font-semibold px-5 py-2.5 rounded-xl flex items-center gap-1.5 shrink-0 transition"
           >
             <Save className="w-3.5 h-3.5" />
@@ -462,6 +374,7 @@ function GoogleFormsQuizEditorInner() {
               </label>
               <input
                 value={adminCode}
+                placeholder="Leave blank to generate"
                 onChange={(e) => setAdminCode(e.target.value)}
                 className="w-full border border-slate-300 focus:border-blue-950 focus:outline-none rounded-xl px-3 py-2 text-sm font-mono"
               />
@@ -795,6 +708,7 @@ function GoogleFormsQuizEditorInner() {
                 type="file"
                 accept=".json,.xlsx,.xls,.csv"
                 onChange={handleAppendFile}
+                disabled={importing}
                 className="hidden"
               />
             </label>
@@ -803,7 +717,7 @@ function GoogleFormsQuizEditorInner() {
           <button
             type="button"
             onClick={handleSaveAll}
-            disabled={saving}
+            disabled={saving || importing}
             className="bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-white text-xs font-semibold px-5 py-2.5 rounded-xl inline-flex items-center gap-1.5"
           >
             <Save className="w-3.5 h-3.5" />

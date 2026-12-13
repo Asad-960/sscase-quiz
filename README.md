@@ -1,36 +1,28 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Quiz @ Case
 
-## Getting Started
+Quiz @ Case is a Next.js and Supabase examination app. Faculty publish assessments through course workspaces, students join subjects by invitation, and invigilators can monitor progress with a quiz-specific passcode.
 
-First, run the development server:
+## Run locally
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+Use Node.js 22.18 or later. Install dependencies with `npm ci`, configure `.env.local`, and start the app with `npm run dev`.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+| Variable | Purpose |
+| --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Public key used by the browser for Supabase Auth |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only key used by authorized server actions |
+| `ADMIN_CREATOR_PASSCODE` | Super-admin sign-in secret |
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Run `npm test`, `npm run lint`, and `npm run build` before deploying.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Deploy the exam integrity update
 
-## Learn More
+The [exam integrity migration](supabase/migrations/202612130001_exam_integrity.sql) extends an existing Quiz @ Case database. It expects the deployed schema for profiles, subjects, enrollments, quizzes, and attempts. The repository does not contain the original schema or Supabase Auth configuration.
 
-To learn more about Next.js, take a look at the following resources:
+1. Apply the migration to staging and test sign-up with email confirmation. Check that the existing Auth profile trigger can still create a student profile after direct browser table access is revoked.
+2. Run a timed assessment with a student and its owning instructor. Check close-time and timeout handling, refresh during an attempt, editing the question bank while the attempt is open, and exporting the resulting gradebook. Verify that the invigilator passcode opens a read-only monitor.
+3. Roll out the migration and application together between assessments. Super admins will need to sign in again. For assessments still using the old default monitor passcode, open the quiz editor and save with the field blank to generate a replacement. Share the replacement with authorized invigilators.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The exam clock starts on the server and stops at the earlier of the duration limit and the closing time in effect when the attempt starts. At the deadline, the server grades answers it received before the cutoff. Answers queued in the browser need time to sync. New attempts retain the questions and shuffled options the candidate saw. Attempts created before this update have no question snapshot and still fall back to the quiz bank where needed.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Browser integrity flags provide context for invigilators. Use access controls, assessment rules, and human review for high-stakes exams. University email or roster verification requires an institutional identity policy in Supabase.

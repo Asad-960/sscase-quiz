@@ -27,7 +27,7 @@ function LiveTelemetryMonitorInner() {
   const [locked, setLocked] = useState(false);
   const [passcodeInput, setPasscodeInput] = useState("");
   const [savedPasscode, setSavedPasscode] = useState("");
-  const [accessToken, setAccessToken] = useState("");
+  const [canManage, setCanManage] = useState(false);
   const [authError, setAuthError] = useState("");
 
   const [quiz, setQuiz] = useState<QuizRecord | null>(null);
@@ -35,12 +35,19 @@ function LiveTelemetryMonitorInner() {
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
 
   const fetchMonitorData = useCallback(
-    async (tokenArg: string, codeArg: string) => {
-      const res = await getMonitorSessionDataAction({
-        quizId: id,
-        accessToken: tokenArg || undefined,
-        monitorPasscode: codeArg || undefined,
-      });
+    async (codeArg: string) => {
+      const res = await (async () => {
+        try {
+          const { data: { session } } = await supabase.auth.getSession();
+          return await getMonitorSessionDataAction({
+            quizId: id,
+            accessToken: session?.access_token,
+            monitorPasscode: codeArg || undefined,
+          });
+        } catch {
+          return { ok: false, error: "Connection lost. The monitor will retry." } as const;
+        }
+      })();
 
       if (!res.ok) {
         setAuthError(res.error || "Quiz not found.");
@@ -52,12 +59,16 @@ function LiveTelemetryMonitorInner() {
 
       if (res.locked) {
         setLocked(true);
+        setAttempts([]);
+        setCanManage(false);
         if (codeArg) setAuthError("Invalid invigilator passcode.");
         setLoading(false);
         return;
       }
 
       setLocked(false);
+      setCanManage(Boolean(res.canManage));
+      setSavedPasscode(codeArg);
       setAuthError("");
       setAttempts(res.attempts || []);
       setLoading(false);
@@ -66,50 +77,23 @@ function LiveTelemetryMonitorInner() {
   );
 
   useEffect(() => {
-    async function init() {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const token = session?.access_token || "";
-      setAccessToken(token);
-      await fetchMonitorData(token, "");
-    }
-    if (id) init();
+    if (!id) return;
+    const initial = setTimeout(() => void fetchMonitorData(""), 0);
+    return () => clearTimeout(initial);
   }, [id, fetchMonitorData]);
 
   useEffect(() => {
-    if (locked || !id) return;
-
-    const channel = supabase
-      .channel(`monitor-${id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "attempts",
-          filter: `quiz_id=eq.${id}`,
-        },
-        () => {
-          fetchMonitorData(accessToken, savedPasscode);
-        }
-      )
-      .subscribe();
-
+    if (loading || locked || !id) return;
     const interval = setInterval(() => {
-      fetchMonitorData(accessToken, savedPasscode);
+      void fetchMonitorData(savedPasscode);
     }, 5000);
 
-    return () => {
-      supabase.removeChannel(channel);
-      clearInterval(interval);
-    };
-  }, [locked, id, accessToken, savedPasscode, fetchMonitorData]);
+    return () => clearInterval(interval);
+  }, [loading, locked, id, savedPasscode, fetchMonitorData]);
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSavedPasscode(passcodeInput);
-    await fetchMonitorData(accessToken, passcodeInput);
+    await fetchMonitorData(passcodeInput);
   };
 
   const handleAttemptAction = async (
@@ -123,21 +107,24 @@ function LiveTelemetryMonitorInner() {
     if (!window.confirm(label)) return;
 
     setActionBusyId(att.id);
-    const res = await monitorAttemptControlAction({
-      quizId: id,
-      attemptId: att.id,
-      actionType,
-      accessToken: accessToken || undefined,
-      monitorPasscode: savedPasscode || undefined,
-    });
-    setActionBusyId(null);
-
-    if (!res.ok) {
-      alert(res.error || "Action failed.");
-      return;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await monitorAttemptControlAction({
+        quizId: id,
+        attemptId: att.id,
+        actionType,
+        accessToken: session?.access_token,
+      });
+      if (!res.ok) {
+        setAuthError(res.error || "Action failed.");
+        return;
+      }
+      await fetchMonitorData(savedPasscode);
+    } catch {
+      setAuthError("Unable to confirm the change. Refresh the monitor before trying again.");
+    } finally {
+      setActionBusyId(null);
     }
-
-    await fetchMonitorData(accessToken, savedPasscode);
   };
 
   const handleExportExcel = () => {
@@ -277,14 +264,14 @@ function LiveTelemetryMonitorInner() {
               <BookOpen className="w-4 h-4 text-blue-950" />
               <span className="font-bold text-sm text-slate-900">Quiz @ Case</span>
               <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                <Radio className="w-3 h-3 animate-pulse" /> Live
+                <Radio className="w-3 h-3" /> {authError ? "Sync issue" : "Live"}
               </span>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => fetchMonitorData(accessToken, savedPasscode)}
+              onClick={() => fetchMonitorData(savedPasscode)}
               className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5"
             >
               <RefreshCw className="w-3.5 h-3.5" /> Sync
@@ -300,10 +287,11 @@ function LiveTelemetryMonitorInner() {
       </header>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+        {authError && <p role="alert" className="text-sm text-rose-700">{authError}</p>}
         <div>
           <h1 className="text-2xl font-bold text-slate-900">{quiz?.title} — Live Telemetry</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Real-time candidate progress, tab-focus alerts, and session controls.
+            Candidate progress and integrity flags refresh every five seconds.
           </p>
         </div>
 
@@ -395,7 +383,7 @@ function LiveTelemetryMonitorInner() {
                           )}
                         </td>
                         <td className="py-3.5 px-4">
-                          <div className="flex items-center justify-end gap-2">
+                          {canManage && <div className="flex items-center justify-end gap-2">
                             {att.status === "in_progress" && (
                               <button
                                 onClick={() => handleAttemptAction(att, "force_submit")}
@@ -413,7 +401,7 @@ function LiveTelemetryMonitorInner() {
                             >
                               <RotateCcw className="w-3 h-3" /> Reset
                             </button>
-                          </div>
+                          </div>}
                         </td>
                       </tr>
                     );
