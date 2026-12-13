@@ -96,6 +96,7 @@ function TeacherSubjectDetailPageInner() {
   const [timerMinutes, setTimerMinutes] = useState<number>(20);
   const [showReviewAfterSubmit, setShowReviewAfterSubmit] = useState(true);
   const [trackTabSwitches, setTrackTabSwitches] = useState(true);
+  const [fullscreenBlurShield, setFullscreenBlurShield] = useState(false);
   const [allowRetakes, setAllowRetakes] = useState(true);
   const [allowResume, setAllowResume] = useState(true);
   const [allowExplanation, setAllowExplanation] = useState(false);
@@ -398,6 +399,7 @@ function TeacherSubjectDetailPageInner() {
         timerMinutes: Math.max(0, timerMinutes),
         showReviewAfterSubmit,
         trackTabSwitches,
+        fullscreenBlurShield,
         allowRetakes,
         allowResume,
         allowExplanation,
@@ -1023,6 +1025,12 @@ function TeacherSubjectDetailPageInner() {
                       setter: setTrackTabSwitches,
                     },
                     {
+                      label: "Fullscreen & Blur Shield (Anti-Cheat)",
+                      state: fullscreenBlurShield,
+                      setter: setFullscreenBlurShield,
+                      highlight: true,
+                    },
+                    {
                       label: "Show answer key review on submit",
                       state: showReviewAfterSubmit,
                       setter: setShowReviewAfterSubmit,
@@ -1045,9 +1053,19 @@ function TeacherSubjectDetailPageInner() {
                   ].map((rule, idx) => (
                     <label
                       key={idx}
-                      className="flex items-center justify-between bg-slate-50 border border-slate-200 px-3.5 py-2 rounded-xl cursor-pointer text-xs"
+                      className={`flex items-center justify-between border px-3.5 py-2 rounded-xl cursor-pointer text-xs ${
+                        rule.highlight
+                          ? "bg-blue-50/70 border-blue-200"
+                          : "bg-slate-50 border-slate-200"
+                      }`}
                     >
-                      <span className="text-slate-700 font-medium">{rule.label}</span>
+                      <span
+                        className={`font-medium ${
+                          rule.highlight ? "text-blue-950" : "text-slate-700"
+                        }`}
+                      >
+                        {rule.label}
+                      </span>
                       <input
                         type="checkbox"
                         checked={rule.state}

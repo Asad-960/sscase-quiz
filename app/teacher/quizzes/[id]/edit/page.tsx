@@ -56,7 +56,7 @@ function GoogleFormsQuizEditorInner() {
     allowRetakes: true,
     allowResume: true,
     allowExplanation: false,
-    fullscreenBlurShield: true,
+    fullscreenBlurShield: false,
   });
 
   const [saving, setSaving] = useState(false);
@@ -106,7 +106,7 @@ function GoogleFormsQuizEditorInner() {
         allowRetakes: Boolean(qz.settings?.allowRetakes),
         allowResume: qz.settings?.allowResume !== false,
         allowExplanation: Boolean(qz.settings?.allowExplanation),
-        fullscreenBlurShield: qz.settings?.fullscreenBlurShield !== false,
+        fullscreenBlurShield: Boolean(qz.settings?.fullscreenBlurShield),
       });
       setLoading(false);
     }

@@ -219,7 +219,7 @@ function StudentExamPortalInner() {
       return;
     }
 
-    const useFullscreenBlur = quiz.settings.fullscreenBlurShield !== false;
+    const useFullscreenBlur = Boolean(quiz.settings.fullscreenBlurShield);
     if (useFullscreenBlur) {
       try {
         await document.documentElement.requestFullscreen();
@@ -575,7 +575,7 @@ function StudentExamPortalInner() {
     );
   }
 
-  const useFullscreenBlur = quiz.settings.fullscreenBlurShield !== false;
+  const useFullscreenBlur = Boolean(quiz.settings.fullscreenBlurShield);
   const explanationsAllowed = Boolean(quiz.settings.allowExplanation);
   const answeredCount = activeQuestions.filter((_, idx) => Boolean(answers[idx])).length;
   const unansweredCount = activeQuestions.length - answeredCount;
