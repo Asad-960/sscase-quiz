@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import { CaseLogo } from "@/components/CaseLogo";
 import { GrandQuizForm } from "./grand-quiz-form";
 import { importQuestions } from "@/lib/question-import";
 import { supabase } from "@/lib/supabase";
@@ -20,7 +21,6 @@ import {
 } from "@/app/actions/teacher-subjects";
 import {
   ArrowLeft,
-  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -389,8 +389,7 @@ function TeacherSubjectDetailPageInner() {
             </Link>
             <div className="hidden h-4 w-px bg-slate-200 sm:block" />
             <div className="hidden items-center gap-2 sm:flex">
-              <BookOpen className="w-4 h-4 text-blue-950" />
-              <span className="font-bold text-sm text-slate-900">Quiz @ Case</span>
+              <CaseLogo compact />
             </div>
           </div>
 

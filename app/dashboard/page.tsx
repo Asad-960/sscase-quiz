@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { CaseLogo } from "@/components/CaseLogo";
 import { supabase } from "@/lib/supabase";
 import type { AttemptRecord, SubjectRecord, UserProfile } from "@/lib/types";
 import {
@@ -11,7 +12,6 @@ import {
 } from "@/app/actions/student-subjects";
 import {
   ArrowRight,
-  BookOpen,
   CheckCircle2,
   Clock,
   GraduationCap,
@@ -99,11 +99,8 @@ export default function StudentSubjectsDashboard() {
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 min-h-16 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-blue-950 text-white flex items-center justify-center">
-              <BookOpen className="w-4 h-4" />
-            </div>
+            <CaseLogo />
             <div>
-              <span className="font-bold text-slate-900 tracking-tight">Quiz @ Case</span>
               <span className="ml-2 hidden text-[11px] font-semibold uppercase sm:inline tracking-wider bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded">
                 Student Portal
               </span>

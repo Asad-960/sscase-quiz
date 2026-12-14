@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { CaseLogo } from "@/components/CaseLogo";
 import { supabase } from "@/lib/supabase";
 import type { SubjectRecord, UserProfile } from "@/lib/types";
 import {
@@ -11,7 +12,6 @@ import {
   getTeacherWorkspaceAction,
 } from "@/app/actions/teacher-subjects";
 import {
-  BookOpen,
   Plus,
   Copy,
   Check,
@@ -135,11 +135,8 @@ export default function TeacherWorkspacePage() {
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 min-h-16 flex flex-wrap items-center justify-between gap-2 py-2 sm:gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-blue-950 text-white flex items-center justify-center">
-              <BookOpen className="w-4 h-4" />
-            </div>
+            <CaseLogo />
             <div>
-              <span className="font-bold text-slate-900 tracking-tight">Quiz @ Case</span>
               <span className="ml-2 hidden text-[11px] font-semibold uppercase sm:inline tracking-wider bg-blue-50 text-blue-950 border border-blue-200 px-2 py-0.5 rounded">
                 Faculty Portal
               </span>

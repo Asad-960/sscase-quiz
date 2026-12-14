@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import { CaseLogo } from "@/components/CaseLogo";
 import { supabase } from "@/lib/supabase";
 import type { AttemptRecord, QuizRecord, SubjectRecord, UserProfile } from "@/lib/types";
 import { getStudentSubjectQuizzesAction } from "@/app/actions/student-subjects";
@@ -10,7 +11,6 @@ import { isAttemptExpired, isQuizAvailableNow } from "@/lib/quiz-engine";
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
   CheckCircle2,
   Clock,
   PlayCircle,
@@ -81,8 +81,7 @@ function StudentSubjectQuizzesInner() {
             </Link>
             <div className="h-4 w-px bg-slate-200" />
             <div className="flex items-center gap-2">
-              <BookOpen className="w-4 h-4 text-blue-950" />
-              <span className="font-bold text-sm text-slate-900">Quiz @ Case</span>
+              <CaseLogo compact />
             </div>
           </div>
 

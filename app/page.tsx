@@ -1,11 +1,11 @@
 "use client";
 
+import { CaseLogo } from "@/components/CaseLogo";
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { getCurrentUserRoleAction, loginAsAdmin, verifyTeacherAccountAction } from "@/app/actions/auth";
 import {
-  BookOpen,
   GraduationCap,
   ShieldCheck,
   Mail,
@@ -262,12 +262,9 @@ function HomePortalInner() {
       <header className="bg-white border-b border-slate-200">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-blue-950 text-white flex items-center justify-center shadow-2xs">
-              <BookOpen className="w-5 h-5" />
-            </div>
+            <CaseLogo />
             <div>
-              <span className="font-bold text-lg tracking-tight text-slate-900">Quiz @ Case</span>
-              <span className="hidden sm:inline-block ml-2.5 text-xs text-slate-500 border-l border-slate-200 pl-2.5">
+              <span className="hidden lg:inline-block text-xs text-slate-500 border-l border-slate-200 pl-2.5">
                 University Examination &amp; Assessment Portal
               </span>
             </div>

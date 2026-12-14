@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import { CaseLogo } from "@/components/CaseLogo";
 import { supabase } from "@/lib/supabase";
 import {
   enrollStudentByInviteCodeAction,
@@ -10,7 +11,6 @@ import {
 } from "@/app/actions/student-subjects";
 import { getCurrentUserRoleAction } from "@/app/actions/auth";
 import {
-  BookOpen,
   CheckCircle2,
   AlertCircle,
   ArrowRight,
@@ -114,10 +114,7 @@ function JoinSubjectPageInner() {
       <header className="bg-white border-b border-slate-200">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-blue-950 text-white flex items-center justify-center">
-              <BookOpen className="w-4 h-4" />
-            </div>
-            <span className="font-bold text-slate-900">Quiz @ Case</span>
+            <CaseLogo />
           </Link>
         </div>
       </header>
