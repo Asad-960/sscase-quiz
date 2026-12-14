@@ -1,4 +1,4 @@
-import type { QuestionItem, QuizSettings } from "./supabase";
+import type { QuestionItem, QuizSettings } from "./types";
 
 export function questionError(item: QuestionItem): string | null {
   if (typeof item?.question !== "string" || !item.question.trim()) return "Enter a question.";

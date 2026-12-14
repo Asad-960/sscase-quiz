@@ -3,17 +3,19 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { GradedAnswer, QuizRecord, SanitizedQuestion, UserProfile, supabase } from "@/lib/supabase";
+import { supabase } from "@/lib/supabase";
+import type { GradedAnswer, QuizRecord, SanitizedQuestion, UserProfile } from "@/lib/types";
 import {
   autosaveAttemptProgressAction,
   getQuestionExplanationAction,
   getStudentExamOverviewAction,
   startOrResumeAttemptAction,
   submitStudentAttemptAction,
-} from "@/app/actions";
+} from "@/app/actions/exam";
 import { isQuizAvailableNow } from "@/lib/quiz-engine";
 import { CanvasQuestionText, SecureExamShield } from "@/components/SecureExamShield";
 import {
+  ArrowDownToLine,
   ArrowLeft,
   ArrowRight,
   BookOpen,
@@ -419,6 +421,7 @@ function StudentExamPortalInner() {
       setCurrentIndex(nextIdx);
       currentIndexRef.current = nextIdx;
       scheduleAutosave(answersRef.current, nextIdx, tabSwitchesRef.current);
+      if (window.matchMedia("(width < 640px)").matches) window.scrollTo(0, 0);
     },
     [activeQuestions.length, scheduleAutosave]
   );
@@ -568,7 +571,7 @@ function StudentExamPortalInner() {
                     item.isCorrect ? "border-emerald-200" : "border-rose-200"
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-3">
                     <p className="font-semibold text-slate-900">
                       {idx + 1}. {item.question}
                     </p>
@@ -648,15 +651,15 @@ function StudentExamPortalInner() {
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2 text-xs">
             <div className="flex justify-between">
               <span className="text-slate-500">Candidate Name</span>
-              <span className="font-semibold text-slate-900">{profile.full_name}</span>
+              <span className="font-semibold text-slate-900 [overflow-wrap:anywhere]">{profile.full_name}</span>
             </div>
-            <div className="flex justify-between">
+            <div className="flex flex-wrap justify-between gap-x-3">
               <span className="text-slate-500">Roll Number</span>
-              <span className="font-mono font-semibold text-slate-900">{profile.roll_no}</span>
+              <span className="font-mono font-semibold text-slate-900 [overflow-wrap:anywhere]">{profile.roll_no}</span>
             </div>
-            <div className="flex justify-between">
+            <div className="flex flex-wrap justify-between gap-x-3">
               <span className="text-slate-500">University</span>
-              <span className="font-semibold text-slate-900">{profile.university}</span>
+              <span className="font-semibold text-slate-900 [overflow-wrap:anywhere]">{profile.university}</span>
             </div>
           </div>
 
@@ -669,7 +672,7 @@ function StudentExamPortalInner() {
           <div className="flex gap-3">
             <Link
               href={subjectBackHref}
-              className="px-4 py-3 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold"
+              className="min-h-11 px-3 sm:px-4 py-3 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold"
             >
               Back
             </Link>
@@ -720,9 +723,9 @@ function StudentExamPortalInner() {
         enableBlurShield={useFullscreenBlur}
         onSilentViolation={handleSilentViolation}
       >
-        <main className="min-h-screen bg-slate-50 text-slate-900 py-8 px-4 select-none">
-          <div className="max-w-4xl mx-auto space-y-6">
-            <div className="sticky top-0 bg-white/95 backdrop-blur px-4 py-3.5 border border-slate-200 rounded-xl flex justify-between items-center z-10">
+        <main className="min-h-screen bg-slate-50 text-slate-900 px-3 py-4 sm:px-4 sm:py-8 select-none">
+          <div className="max-w-4xl mx-auto space-y-4 sm:space-y-6">
+            <div className="sticky top-0 bg-white/95 backdrop-blur px-4 py-3.5 border border-slate-200 rounded-xl flex flex-wrap justify-between items-center gap-x-3 gap-y-1 z-10">
               <div>
                 <h1 className="font-bold text-sm text-slate-900">{quiz.title}</h1>
                 <p className="text-xs text-slate-500">
@@ -756,7 +759,7 @@ function StudentExamPortalInner() {
                   } gap-4 bg-white border border-slate-200 rounded-2xl p-5`}
                 >
                   <div className={`${isExpOpen ? "lg:col-span-7" : ""} space-y-3`}>
-                    <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-3">
                       <CanvasQuestionText text={`${idx + 1}. ${q.question}`} fontSize={15} />
                       {canShowExp && (
                         <button
@@ -835,16 +838,16 @@ function StudentExamPortalInner() {
                   You still have <strong>{unansweredCount}</strong> unanswered question
                   {unansweredCount === 1 ? "" : "s"}. Do you want to review them or submit now?
                 </p>
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2">
                   <button
                     onClick={() => setShowUnansweredConfirm(false)}
-                    className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
+                    className="min-h-11 px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
                   >
                     Review Questions
                   </button>
                   <button
                     onClick={executeFinalSubmit}
-                    className="px-4 py-2 rounded-xl bg-blue-950 text-white text-xs font-semibold"
+                    className="min-h-11 px-4 py-2 rounded-xl bg-blue-950 text-white text-xs font-semibold"
                   >
                     Submit Anyway
                   </button>
@@ -872,7 +875,7 @@ function StudentExamPortalInner() {
       enableBlurShield={useFullscreenBlur}
       onSilentViolation={handleSilentViolation}
     >
-      <main className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-center items-center p-4 select-none">
+      <main className="min-h-dvh bg-slate-50 text-slate-900 flex flex-col items-center px-3 pb-6 pt-3 sm:px-5 sm:py-8 select-none">
         <div
           className={`w-full transition-all duration-300 space-y-4 ${
             isSplitOpen ? "max-w-5xl" : "max-w-2xl"
@@ -885,62 +888,42 @@ function StudentExamPortalInner() {
             </div>
           )}
 
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <div>
-              <span className="text-slate-900 font-semibold">{profile.full_name}</span> •{" "}
-              <span className="font-mono">{profile.roll_no}</span>
-            </div>
-            <div className="flex items-center gap-4">
-              <span className="tabular-nums">
-                Question <strong className="text-slate-900">{currentIndex + 1}</strong> of{" "}
-                {activeQuestions.length}
-              </span>
+          <header className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 sm:px-4">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              <div className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{quiz.title}</div>
               {secondsLeft !== null && (
                 <span
-                  className={`flex items-center gap-1.5 font-mono font-semibold tabular-nums px-2.5 py-1 rounded-lg bg-white border ${
-                    secondsLeft < 60
-                      ? "text-rose-700 border-rose-300"
-                      : "text-amber-700 border-slate-200"
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 font-mono text-sm font-semibold tabular-nums ${
+                    secondsLeft < 60 ? "bg-rose-50 text-rose-800" : "bg-amber-50 text-amber-900"
                   }`}
                 >
-                  <Clock className="w-3.5 h-3.5" /> {formatTime(secondsLeft)}
+                  <Clock className="size-4" aria-hidden="true" /> {formatTime(secondsLeft)}
                 </span>
               )}
             </div>
-          </div>
-
-          {/* Question Navigator Pills */}
-          <div className="flex flex-wrap items-center gap-1.5 bg-white border border-slate-200 rounded-xl p-2.5">
-            {activeQuestions.map((_, idx) => {
-              const isAnswered = Boolean(answers[idx]);
-              const isCurrent = idx === currentIndex;
-              return (
+            <div className="mt-1 text-xs text-slate-500 [overflow-wrap:anywhere]">
+              {profile.full_name} <span className="font-mono">({profile.roll_no})</span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 text-xs tabular-nums">
+              <div>
+                <p className="font-semibold text-slate-900">Question {currentIndex + 1} of {activeQuestions.length}</p>
+                <p className="mt-0.5 text-slate-600">{answeredCount} answered</p>
+              </div>
+              {currentIndex < activeQuestions.length - 1 && (
                 <button
-                  key={idx}
                   type="button"
-                  aria-current={isCurrent ? "step" : undefined}
-                  aria-label={`Question ${idx + 1}${isAnswered ? ", answered" : ""}`}
-                  onClick={() => goToQuestionIndex(idx)}
-                  className={`w-7 h-7 rounded-lg text-[11px] font-bold tabular-nums transition border ${
-                    isCurrent
-                      ? "bg-blue-950 text-white border-blue-950"
-                      : isAnswered
-                      ? "bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100"
-                      : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
-                  }`}
+                  onClick={() => goToQuestionIndex(activeQuestions.length - 1)}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-blue-950 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-800"
                 >
-                  {idx + 1}
+                  <ArrowDownToLine className="size-4" aria-hidden="true" />
+                  Go to last question
                 </button>
-              );
-            })}
-          </div>
-
-          <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
-            <div
-              className="h-full bg-blue-950 transition-all duration-300"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
+              )}
+            </div>
+            <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-slate-200" aria-hidden="true">
+              <div className="h-full bg-blue-950 motion-safe:transition-[width]" style={{ width: `${progressPct}%` }} />
+            </div>
+          </header>
 
           {/* Split-Screen Container */}
           <div
@@ -952,10 +935,10 @@ function StudentExamPortalInner() {
             <div
               className={`${
                 isSplitOpen ? "lg:col-span-7" : ""
-              } bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6 shadow-xs flex flex-col justify-between`}
+              } bg-white border border-slate-200 min-w-0 rounded-2xl p-4 sm:p-8 space-y-5 sm:space-y-6 shadow-xs flex flex-col justify-between`}
             >
               <div className="space-y-5">
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 flex-col items-start gap-2 sm:flex-row sm:justify-between sm:gap-3">
                   <CanvasQuestionText text={currentQ.question} fontSize={18} />
 
                   {canShowCurrentExplanation && (
@@ -964,7 +947,7 @@ function StudentExamPortalInner() {
                       onClick={() =>
                         handleToggleQuestionExplanation(currentIndex, currentQ.qIndex)
                       }
-                      className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
+                      className={`shrink-0 inline-flex items-center min-h-11 gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
                         isSplitOpen
                           ? "bg-amber-100 border-amber-300 text-amber-950"
                           : "bg-slate-50 border-slate-200 text-slate-700 hover:bg-amber-50 hover:border-amber-300 hover:text-amber-900"
@@ -986,7 +969,7 @@ function StudentExamPortalInner() {
                         type="button"
                         aria-pressed={selected}
                         onClick={() => handleSelectOption(currentIndex, opt)}
-                        className={`w-full text-left px-4 py-3.5 rounded-xl border text-sm transition flex items-center gap-3.5 select-none ${
+                        className={`w-full min-h-12 text-left px-3 py-3 sm:px-4 sm:py-3.5 rounded-xl border text-sm transition flex items-center gap-2.5 sm:gap-3.5 select-none ${
                           selected
                             ? "bg-blue-50/80 border-blue-950 text-blue-950 font-semibold"
                             : "bg-white border-slate-200 hover:border-slate-300 text-slate-700"
@@ -1001,19 +984,19 @@ function StudentExamPortalInner() {
                         >
                           {letter}
                         </span>
-                        <span className="leading-snug">{opt}</span>
+                        <span className="min-w-0 leading-snug [overflow-wrap:anywhere]">{opt}</span>
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-3 pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 sm:gap-3">
                 {currentIndex > 0 ? (
                   <button
                     type="button"
                     onClick={() => goToQuestionIndex(currentIndex - 1)}
-                    className="px-4 py-3 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="min-h-11 px-3 sm:px-4 py-3 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" /> Previous
                   </button>
@@ -1030,7 +1013,7 @@ function StudentExamPortalInner() {
                 <button
                   onClick={handleNext}
                   disabled={submitting}
-                  className="ml-auto bg-blue-950 hover:bg-blue-900 disabled:opacity-40 text-white font-semibold px-6 py-3 rounded-xl text-sm flex items-center justify-center gap-2 transition"
+                  className="ml-auto bg-blue-950 hover:bg-blue-900 disabled:opacity-40 text-white font-semibold min-h-11 px-3 sm:px-6 py-3 rounded-xl text-sm flex items-center justify-center gap-2 transition"
                 >
                   {submitting
                     ? "Submitting..."
@@ -1090,20 +1073,20 @@ function StudentExamPortalInner() {
                 {unansweredCount === 1 ? "" : "s"}. Jump to the first unanswered question or submit
                 anyway?
               </p>
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-wrap justify-end gap-2">
                 <button
                   onClick={() => {
                     setShowUnansweredConfirm(false);
                     const firstMissing = activeQuestions.findIndex((_, idx) => !answers[idx]);
                     if (firstMissing >= 0) goToQuestionIndex(firstMissing);
                   }}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
+                  className="min-h-11 px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700"
                 >
                   Go to Unanswered
                 </button>
                 <button
                   onClick={executeFinalSubmit}
-                  className="px-4 py-2 rounded-xl bg-blue-950 text-white text-xs font-semibold"
+                  className="min-h-11 px-4 py-2 rounded-xl bg-blue-950 text-white text-xs font-semibold"
                 >
                   Submit Anyway
                 </button>

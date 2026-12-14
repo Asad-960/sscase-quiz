@@ -3,8 +3,9 @@
 import { Suspense, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { AttemptRecord, QuizRecord, SubjectRecord, UserProfile, supabase } from "@/lib/supabase";
-import { getStudentSubjectQuizzesAction } from "@/app/actions";
+import { supabase } from "@/lib/supabase";
+import type { AttemptRecord, QuizRecord, SubjectRecord, UserProfile } from "@/lib/types";
+import { getStudentSubjectQuizzesAction } from "@/app/actions/student-subjects";
 import { isAttemptExpired, isQuizAvailableNow } from "@/lib/quiz-engine";
 import {
   ArrowLeft,
@@ -70,11 +71,11 @@ function StudentSubjectQuizzesInner() {
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 min-h-16 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-3">
             <Link
               href="/dashboard"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 border border-slate-200 px-3 py-1.5 rounded-lg"
+              className="inline-flex min-h-11 shrink-0 items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 border border-slate-200 px-3 py-1.5 rounded-lg"
             >
               <ArrowLeft className="w-3.5 h-3.5" /> My Subjects
             </Link>
@@ -86,15 +87,15 @@ function StudentSubjectQuizzesInner() {
           </div>
 
           {profile && (
-            <div className="text-xs text-slate-500 font-mono">
+            <div className="hidden text-right text-xs text-slate-500 sm:block">
               {profile.full_name} ({profile.roll_no})
             </div>
           )}
         </div>
       </header>
 
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-1.5">
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 space-y-5 sm:py-8 sm:space-y-6">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 space-y-1.5 [overflow-wrap:anywhere]">
           <div className="flex items-center gap-2">
             <span className="font-mono font-semibold text-xs text-blue-950 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-md">
               {subject.course_code || "SUBJECT"}
@@ -128,11 +129,11 @@ function StudentSubjectQuizzesInner() {
               return (
                 <div
                   key={qz.id}
-                  className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs"
+                  className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs"
                 >
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-bold text-base text-slate-900">{qz.title}</h2>
+                      <h2 className="font-bold text-base text-slate-900 [overflow-wrap:anywhere]">{qz.title}</h2>
                       {hasValidResume && (
                         <span className="text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 px-2.5 py-0.5 rounded-full">
                           In Progress • Q{inProgress?.current_q}/{inProgress?.total_q}
@@ -160,7 +161,7 @@ function StudentSubjectQuizzesInner() {
                     {hasValidResume && avail.available ? (
                       <Link
                         href={`/quiz/${qz.id}`}
-                        className="bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold px-4 py-2.5 rounded-xl inline-flex items-center gap-1.5"
+                        className="bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold min-h-11 flex-1 justify-center px-4 py-2.5 rounded-xl inline-flex items-center gap-1.5 sm:flex-none"
                       >
                         <PlayCircle className="w-4 h-4" /> Resume Exam
                       </Link>
@@ -168,14 +169,14 @@ function StudentSubjectQuizzesInner() {
                       <>
                         <Link
                           href={`/quiz/${qz.id}`}
-                          className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold px-4 py-2.5 rounded-xl"
+                          className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex min-h-11 flex-1 items-center justify-center px-4 py-2.5 rounded-xl sm:flex-none"
                         >
                           View Result
                         </Link>
                         {qz.settings.allowRetakes && avail.available && (
                           <Link
                             href={`/quiz/${qz.id}?retake=1`}
-                            className="bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl inline-flex items-center gap-1.5"
+                            className="bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold min-h-11 flex-1 justify-center px-4 py-2.5 rounded-xl inline-flex items-center gap-1.5 sm:flex-none"
                           >
                             <RotateCcw className="w-3.5 h-3.5" /> Retake
                           </Link>
@@ -184,7 +185,7 @@ function StudentSubjectQuizzesInner() {
                     ) : avail.available ? (
                       <Link
                         href={`/quiz/${qz.id}`}
-                        className="bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold px-5 py-2.5 rounded-xl inline-flex items-center gap-1.5"
+                        className="bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold min-h-11 flex-1 justify-center px-5 py-2.5 rounded-xl inline-flex items-center gap-1.5 sm:flex-none"
                       >
                         Start Assessment <ArrowRight className="w-3.5 h-3.5" />
                       </Link>

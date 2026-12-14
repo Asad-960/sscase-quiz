@@ -3,8 +3,9 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { AttemptRecord, QuizRecord, supabase } from "@/lib/supabase";
-import { getMonitorSessionDataAction, monitorAttemptControlAction } from "@/app/actions";
+import { supabase } from "@/lib/supabase";
+import type { AttemptRecord, QuizRecord } from "@/lib/types";
+import { getMonitorSessionDataAction, monitorAttemptControlAction } from "@/app/actions/monitor";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -227,8 +228,8 @@ function LiveTelemetryMonitorInner() {
 
   if (locked) {
     return (
-      <main className="min-h-screen bg-slate-50 text-slate-900 flex items-center justify-center p-4">
-        <div className="max-w-sm w-full bg-white border border-slate-200 rounded-2xl p-7 shadow-xs space-y-5">
+      <main className="management-layout min-h-dvh bg-slate-50 text-slate-900 flex items-center justify-center p-4">
+        <div className="max-w-sm w-full bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-5 sm:p-7">
           <div className="space-y-1.5">
             <div className="w-10 h-10 rounded-xl bg-blue-950 text-white flex items-center justify-center mb-3">
               <Lock className="w-5 h-5" />
@@ -283,13 +284,13 @@ function LiveTelemetryMonitorInner() {
   const backLink = quiz?.subject_id ? `/teacher/subjects/${quiz.subject_id}` : "/teacher";
 
   return (
-    <main className="min-h-screen bg-slate-50 text-slate-900">
+    <main className="management-layout min-h-dvh bg-slate-50 text-slate-900">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 min-h-16 flex flex-wrap items-center justify-between gap-2 py-2 sm:gap-4">
           <div className="flex items-center gap-3">
             <Link
               href={backLink}
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 border border-slate-200 px-3 py-1.5 rounded-lg"
+              className="inline-flex min-h-11 items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 border border-slate-200 px-3 py-1.5 rounded-lg"
             >
               <ArrowLeft className="w-3.5 h-3.5" /> Back
             </Link>
@@ -303,17 +304,17 @@ function LiveTelemetryMonitorInner() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="grid w-full grid-cols-[auto_minmax(0,1fr)] gap-2 sm:flex sm:w-auto">
             <button
               onClick={() => fetchMonitorData(savedPasscode)}
-              className="px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5"
+              className="min-h-11 justify-center px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 flex items-center gap-1.5"
             >
               <RefreshCw className="w-3.5 h-3.5" /> Sync
             </button>
             <button
               onClick={handleExportExcel}
               disabled={exporting}
-              className="bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold px-4 py-2 rounded-xl flex items-center gap-1.5"
+              className="bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold min-h-11 justify-center px-3 py-2 rounded-xl flex items-center gap-1.5"
             >
               <Download className="w-3.5 h-3.5" /> {exporting ? "Exporting..." : "Export Excel (.xlsx)"}
             </button>
@@ -321,11 +322,11 @@ function LiveTelemetryMonitorInner() {
         </div>
       </header>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5 sm:py-8 sm:space-y-6">
         {authError && <p role="alert" className="text-sm text-rose-700">{authError}</p>}
         {exportError && <p role="alert" className="text-sm text-rose-700">{exportError}</p>}
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">{quiz?.title} — Live Telemetry</h1>
+          <h1 className="text-xl font-bold text-slate-900 [overflow-wrap:anywhere] sm:text-2xl">{quiz?.title} — Live Telemetry</h1>
           <p className="text-xs text-slate-500 mt-0.5">
             Candidate progress and integrity flags refresh every five seconds.
           </p>
@@ -367,7 +368,7 @@ function LiveTelemetryMonitorInner() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
+              <table aria-label="Live candidate progress" className="management-records w-full text-left text-xs">
                 <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
                   <tr>
                     <th className="py-3.5 px-4">Student</th>
@@ -384,14 +385,14 @@ function LiveTelemetryMonitorInner() {
                       att.total_q > 0 ? Math.round((att.score / att.total_q) * 100) : 0;
                     return (
                       <tr key={att.id} className="hover:bg-slate-50/70">
-                        <td className="py-3.5 px-4">
+                        <th scope="row" className="py-3.5 px-4">
                           <div className="font-bold text-slate-900">{att.student_name}</div>
                           <div className="text-[11px] text-slate-400">{att.university}</div>
-                        </td>
-                        <td className="py-3.5 px-4 font-mono font-semibold text-blue-950">
+                        </th>
+                        <td data-label="Roll No" className="py-3.5 px-4 font-mono font-semibold text-blue-950">
                           {att.roll_no}
                         </td>
-                        <td className="py-3.5 px-4">
+                        <td data-label="Status / Progress" className="py-3.5 px-4">
                           {att.status === "completed" ? (
                             <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
                               <CheckCircle2 className="w-3.5 h-3.5" /> Submitted
@@ -402,12 +403,12 @@ function LiveTelemetryMonitorInner() {
                             </span>
                           )}
                         </td>
-                        <td className="py-3.5 px-4 font-bold tabular-nums">
+                        <td data-label="Score" className="py-3.5 px-4 font-bold tabular-nums">
                           {att.status === "completed"
                             ? `${att.score}/${att.total_q} (${pct}%)`
                             : "—"}
                         </td>
-                        <td className="py-3.5 px-4">
+                        <td data-label="Tab Alerts" className="py-3.5 px-4">
                           {att.tab_switches > 0 ? (
                             <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full font-semibold">
                               <AlertTriangle className="w-3 h-3" /> {att.tab_switches}
@@ -418,8 +419,8 @@ function LiveTelemetryMonitorInner() {
                             </span>
                           )}
                         </td>
-                        <td className="py-3.5 px-4">
-                          {canManage && <div className="flex items-center justify-end gap-2">
+                        <td data-label="Invigilator Controls" className="py-3.5 px-4">
+                          {canManage && <div className="flex flex-wrap items-center justify-end gap-2">
                             {att.status === "in_progress" && (
                               <button
                                 onClick={() => handleAttemptAction(att, "force_submit")}

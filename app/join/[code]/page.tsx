@@ -6,9 +6,9 @@ import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import {
   enrollStudentByInviteCodeAction,
-  getCurrentUserRoleAction,
   getSubjectByInviteCodeAction,
-} from "@/app/actions";
+} from "@/app/actions/student-subjects";
+import { getCurrentUserRoleAction } from "@/app/actions/auth";
 import {
   BookOpen,
   CheckCircle2,

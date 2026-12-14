@@ -5,7 +5,7 @@ import type {
   QuizRecord,
   QuizSettings,
   SanitizedQuestion,
-} from "./supabase";
+} from "./types";
 
 export function shuffleIndices(length: number): number[] {
   const arr = Array.from({ length }, (_, i) => i);
@@ -28,7 +28,9 @@ export function buildCompactAttemptPlan(
     ? shuffleIndices(questions.length)
     : Array.from({ length: questions.length }, (_, i) => i);
 
-  const count = Math.min(Math.max(1, Number(settings.questionCount || 10)), questions.length);
+  const count = settings.isGrandQuiz
+    ? questions.length
+    : Math.min(Math.max(1, Number(settings.questionCount || 10)), questions.length);
   const orderMap = allIndices.slice(0, count);
 
   const optOrders = orderMap.map((qIdx) => {

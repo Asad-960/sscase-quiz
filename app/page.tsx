@@ -3,11 +3,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-import {
-  getCurrentUserRoleAction,
-  loginAsAdmin,
-  verifyTeacherAccountAction,
-} from "./actions";
+import { getCurrentUserRoleAction, loginAsAdmin, verifyTeacherAccountAction } from "@/app/actions/auth";
 import {
   BookOpen,
   GraduationCap,
@@ -281,40 +277,10 @@ function HomePortalInner() {
       </header>
 
       {/* Main Content */}
-      <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-10 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
-        {/* Left Institutional Overview */}
-        <div className="lg:col-span-6 space-y-5">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold text-blue-950 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg">
-            <ShieldCheck className="w-4 h-4 text-blue-900" /> Proctored Subject Assessments
-          </div>
-          <h1 className="text-3xl sm:text-4xl font-bold text-slate-900 leading-tight tracking-tight">
-            Structured Course Assessments for Faculty &amp; Students
-          </h1>
-          <p className="text-sm text-slate-600 leading-relaxed">
-            Enroll in your course subjects via instructor invitation links, complete timed or
-            resumable assessments with automatic progress recovery, and review detailed answer
-            explanations.
-          </p>
-
-          <div className="grid grid-cols-2 gap-3 pt-2 text-xs">
-            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
-              <div className="font-bold text-slate-900">Subject Workspaces</div>
-              <p className="text-slate-500 leading-relaxed">
-                Course-isolated quizzes, invite links, and roster tracking.
-              </p>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
-              <div className="font-bold text-slate-900">Connection-Safe Resume</div>
-              <p className="text-slate-500 leading-relaxed">
-                Continuous server autosave restores sessions after network drops.
-              </p>
-            </div>
-          </div>
-        </div>
-
+      <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 grid grid-cols-1 items-start gap-6 py-5 sm:py-8 lg:grid-cols-12 lg:items-center lg:gap-10 lg:py-10">
         {/* Right Unified Sign-In Card */}
-        <div className="lg:col-span-6">
-          <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs space-y-6">
+        <div className="lg:col-span-6 lg:col-start-7 lg:row-start-1">
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-8 shadow-xs space-y-4 sm:space-y-6">
             {/* Role Selector Tabs */}
             <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl border border-slate-200">
               <button
@@ -325,7 +291,7 @@ function HomePortalInner() {
                   setErrorMsg("");
                   setInfoMsg("");
                 }}
-                className={`flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-semibold transition ${
+                className={`flex items-center justify-center min-h-11 gap-1.5 rounded-lg px-1.5 py-2 text-xs font-semibold transition ${
                   roleTab === "student"
                     ? "bg-white text-blue-950 shadow-2xs"
                     : "text-slate-600 hover:text-slate-900"
@@ -341,7 +307,7 @@ function HomePortalInner() {
                   setErrorMsg("");
                   setInfoMsg("");
                 }}
-                className={`flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-semibold transition ${
+                className={`flex items-center justify-center min-h-11 gap-1.5 rounded-lg px-1.5 py-2 text-xs font-semibold transition ${
                   roleTab === "faculty"
                     ? "bg-white text-blue-950 shadow-2xs"
                     : "text-slate-600 hover:text-slate-900"
@@ -372,7 +338,7 @@ function HomePortalInner() {
 
             {roleTab === "student" ? (
               <form onSubmit={handleStudentSubmit} className="space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-slate-100 pb-2">
                   <h2 className="font-bold text-base text-slate-900">
                     {studentAuthMode === "signin" ? "Student Sign In" : "Student Registration"}
                   </h2>
@@ -383,7 +349,7 @@ function HomePortalInner() {
                       setSubmitting(false);
                       setErrorMsg("");
                     }}
-                    className="text-xs font-semibold text-blue-900 hover:underline"
+                    className="inline-flex min-h-11 items-center text-xs font-semibold text-blue-900 hover:underline"
                   >
                     {studentAuthMode === "signin"
                       ? "Create new account"
@@ -404,7 +370,7 @@ function HomePortalInner() {
                           placeholder="e.g., Ali Hassan"
                           value={fullName}
                           onChange={(e) => setFullName(e.target.value)}
-                          className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl text-sm"
+                          className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl text-base sm:text-sm"
                         />
                       </div>
                     </div>
@@ -421,7 +387,7 @@ function HomePortalInner() {
                             placeholder="23-CS-045"
                             value={rollNo}
                             onChange={(e) => setRollNo(e.target.value)}
-                            className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl text-sm uppercase"
+                            className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl text-base sm:text-sm uppercase"
                           />
                         </div>
                       </div>
@@ -437,7 +403,7 @@ function HomePortalInner() {
                             placeholder="CASE Islamabad"
                             value={university}
                             onChange={(e) => setUniversity(e.target.value)}
-                            className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl text-sm"
+                            className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl text-base sm:text-sm"
                           />
                         </div>
                       </div>
@@ -457,7 +423,7 @@ function HomePortalInner() {
                       placeholder="student@university.edu.pk"
                       value={studentEmail}
                       onChange={(e) => setStudentEmail(e.target.value)}
-                      className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl text-sm"
+                      className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl text-base sm:text-sm"
                     />
                   </div>
                 </div>
@@ -474,7 +440,7 @@ function HomePortalInner() {
                       placeholder="••••••••"
                       value={studentPassword}
                       onChange={(e) => setStudentPassword(e.target.value)}
-                      className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl text-sm"
+                      className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl text-base sm:text-sm"
                     />
                   </div>
                 </div>
@@ -513,7 +479,7 @@ function HomePortalInner() {
                       placeholder="faculty@case.edu.pk"
                       value={facultyEmail}
                       onChange={(e) => setFacultyEmail(e.target.value)}
-                      className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl text-sm"
+                      className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl text-base sm:text-sm"
                     />
                   </div>
                 </div>
@@ -530,7 +496,7 @@ function HomePortalInner() {
                       placeholder="••••••••"
                       value={facultyPassword}
                       onChange={(e) => setFacultyPassword(e.target.value)}
-                      className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl text-sm"
+                      className="w-full pl-10 pr-3.5 py-2.5 bg-white border border-slate-300 focus:border-blue-900 focus:outline-none rounded-xl text-base sm:text-sm"
                     />
                   </div>
                 </div>
@@ -545,6 +511,36 @@ function HomePortalInner() {
                 </button>
               </form>
             )}
+          </div>
+        </div>
+
+        {/* Left Institutional Overview */}
+        <div className="space-y-4 lg:col-span-6 lg:col-start-1 lg:row-start-1 lg:space-y-5">
+          <div className="inline-flex items-center gap-2 text-xs font-semibold text-blue-950 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-lg">
+            <ShieldCheck className="w-4 h-4 text-blue-900" /> Proctored Subject Assessments
+          </div>
+          <h1 className="text-2xl sm:text-4xl font-bold text-slate-900 leading-tight tracking-tight">
+            Structured Course Assessments for Faculty &amp; Students
+          </h1>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            Enroll in your course subjects via instructor invitation links, complete timed or
+            resumable assessments with automatic progress recovery, and review detailed answer
+            explanations.
+          </p>
+
+          <div className="grid grid-cols-2 gap-3 pt-2 text-xs">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+              <div className="font-bold text-slate-900">Subject Workspaces</div>
+              <p className="text-slate-500 leading-relaxed">
+                Course-isolated quizzes, invite links, and roster tracking.
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+              <div className="font-bold text-slate-900">Connection-Safe Resume</div>
+              <p className="text-slate-500 leading-relaxed">
+                Continuous server autosave restores sessions after network drops.
+              </p>
+            </div>
           </div>
         </div>
       </div>

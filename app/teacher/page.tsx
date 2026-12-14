@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { supabase, SubjectRecord, UserProfile } from "@/lib/supabase";
+import { supabase } from "@/lib/supabase";
+import type { SubjectRecord, UserProfile } from "@/lib/types";
 import {
   createSubjectAction,
   deleteSubjectAction,
   getTeacherWorkspaceAction,
-} from "../actions";
+} from "@/app/actions/teacher-subjects";
 import {
   BookOpen,
   Plus,
@@ -130,16 +131,16 @@ export default function TeacherWorkspacePage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-50 text-slate-900">
+    <main className="management-layout min-h-dvh bg-slate-50 text-slate-900">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 min-h-16 flex flex-wrap items-center justify-between gap-2 py-2 sm:gap-4">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-blue-950 text-white flex items-center justify-center">
               <BookOpen className="w-4 h-4" />
             </div>
             <div>
               <span className="font-bold text-slate-900 tracking-tight">Quiz @ Case</span>
-              <span className="ml-2 text-[11px] font-semibold uppercase tracking-wider bg-blue-50 text-blue-950 border border-blue-200 px-2 py-0.5 rounded">
+              <span className="ml-2 hidden text-[11px] font-semibold uppercase sm:inline tracking-wider bg-blue-50 text-blue-950 border border-blue-200 px-2 py-0.5 rounded">
                 Faculty Portal
               </span>
             </div>
@@ -154,7 +155,7 @@ export default function TeacherWorkspacePage() {
             </div>
             <button
               onClick={handleSignOut}
-              className="text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 bg-white px-3 py-2 rounded-lg flex items-center gap-1.5 transition"
+              className="text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 bg-white min-h-11 shrink-0 px-3 py-2 rounded-lg flex items-center gap-1.5 transition"
             >
               <LogOut className="w-3.5 h-3.5" /> Sign Out
             </button>
@@ -162,7 +163,7 @@ export default function TeacherWorkspacePage() {
         </div>
       </header>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 space-y-5 sm:py-8 sm:space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-slate-900">My Subjects</h1>
@@ -176,7 +177,7 @@ export default function TeacherWorkspacePage() {
               setErrorMsg("");
               setShowCreateModal(true);
             }}
-            className="bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl inline-flex items-center gap-1.5 self-start transition"
+            className="bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl inline-flex items-center gap-1.5 min-h-11 justify-center sm:self-start transition"
           >
             <Plus className="w-4 h-4" /> Create New Subject
           </button>
@@ -201,10 +202,10 @@ export default function TeacherWorkspacePage() {
             {subjects.map((subj) => (
               <div
                 key={subj.id}
-                className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col justify-between space-y-5 shadow-2xs"
+                className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col justify-between space-y-4 [overflow-wrap:anywhere] shadow-2xs"
               >
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-mono font-semibold text-xs text-blue-950 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-md">
                       {subj.course_code || "COURSE"}
                       {subj.section ? ` • ${subj.section}` : ""}
@@ -223,7 +224,7 @@ export default function TeacherWorkspacePage() {
                     <p className="text-xs text-slate-500 line-clamp-2">{subj.description}</p>
                   )}
 
-                  <div className="flex items-center gap-4 pt-2 text-xs text-slate-600">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-2 text-xs text-slate-600">
                     <span className="flex items-center gap-1.5">
                       <Users className="w-3.5 h-3.5 text-slate-400" />
                       <strong className="text-slate-900">{subj.enrolled_count ?? 0}</strong> Students
@@ -238,7 +239,7 @@ export default function TeacherWorkspacePage() {
                 <div className="space-y-2 pt-3 border-t border-slate-100">
                   <button
                     onClick={() => copyInviteLink(subj)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
+                    className="w-full min-h-11 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition"
                   >
                     {copiedId === subj.id ? (
                       <>
@@ -253,7 +254,7 @@ export default function TeacherWorkspacePage() {
 
                   <Link
                     href={`/teacher/subjects/${subj.id}`}
-                    className="w-full bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold py-2.5 rounded-xl flex items-center justify-center gap-1.5 transition"
+                    className="w-full bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold min-h-11 py-2.5 rounded-xl flex items-center justify-center gap-1.5 transition"
                   >
                     Manage Quizzes &amp; Roster <ArrowRight className="w-3.5 h-3.5" />
                   </Link>
@@ -266,13 +267,14 @@ export default function TeacherWorkspacePage() {
 
       {/* CREATE SUBJECT MODAL */}
       {showCreateModal && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-2xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 space-y-5 shadow-lg">
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-3 backdrop-blur-2xs sm:p-4">
+          <div className="bg-white border border-slate-200 max-h-[calc(100dvh-1.5rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl p-4 shadow-lg sm:max-h-[calc(100dvh-2rem)] sm:p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-bold text-base text-slate-900">Create New Subject</h3>
               <button
                 onClick={() => setShowCreateModal(false)}
-                className="p-1 text-slate-400 hover:text-slate-700"
+                aria-label="Close create subject form"
+                className="grid size-11 place-items-center text-slate-500 hover:text-slate-700"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -285,7 +287,7 @@ export default function TeacherWorkspacePage() {
             )}
 
             <form onSubmit={handleCreateSubject} className="space-y-3.5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Course Code</label>
                   <input
@@ -334,7 +336,7 @@ export default function TeacherWorkspacePage() {
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex flex-wrap justify-end gap-2 pt-2 [&>button]:min-h-11">
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(false)}

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { QuizRecord, SubjectRecord, UserProfile } from "@/lib/supabase";
+import type { QuizRecord, SubjectRecord, UserProfile } from "@/lib/types";
 import {
   adminCreateUserAction,
   adminDeleteSubjectAction,
@@ -11,8 +11,8 @@ import {
   adminUpdateUserAction,
   deleteQuizAction,
   getAdminOverviewAction,
-  logoutAdmin,
-} from "../actions";
+} from "@/app/actions/admin";
+import { logoutAdmin } from "@/app/actions/auth";
 import {
   BookOpen,
   Users,
@@ -242,17 +242,17 @@ export default function SuperAdminConsole() {
   );
 
   return (
-    <main className="min-h-screen bg-slate-50 text-slate-900">
+    <main className="management-layout min-h-dvh bg-slate-50 text-slate-900">
       {/* Top Navbar */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 min-h-16 flex items-center justify-between gap-2 py-2 sm:gap-4">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-blue-950 text-white flex items-center justify-center">
               <BookOpen className="w-4 h-4" />
             </div>
             <div>
               <span className="font-bold text-slate-900 tracking-tight">Quiz @ Case</span>
-              <span className="ml-2 text-[11px] font-semibold uppercase tracking-wider bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded">
+              <span className="ml-2 hidden text-[11px] font-semibold uppercase sm:inline tracking-wider bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded">
                 System Administration
               </span>
             </div>
@@ -260,14 +260,14 @@ export default function SuperAdminConsole() {
 
           <button
             onClick={handleLogout}
-            className="text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 hover:border-slate-300 bg-white px-3 py-2 rounded-lg flex items-center gap-1.5 transition"
+            className="text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 hover:border-slate-300 bg-white min-h-11 shrink-0 px-3 py-2 rounded-lg flex items-center gap-1.5 transition"
           >
             <LogOut className="w-3.5 h-3.5" /> Sign Out
           </button>
         </div>
       </header>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5 sm:py-8 sm:space-y-6">
         {/* Metrics Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
           <div className="bg-white border border-slate-200 rounded-xl p-4">
@@ -312,58 +312,58 @@ export default function SuperAdminConsole() {
 
         {/* Controls Bar */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex flex-wrap bg-white p-1 rounded-xl border border-slate-200 self-start">
+          <div className="grid grid-cols-3 gap-1 bg-white p-1 rounded-xl border border-slate-200 sm:flex sm:self-start">
             <button
               onClick={() => {
                 setActiveTab("teachers");
                 setSearchQuery("");
               }}
-              className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+              className={`flex min-h-11 items-center justify-center gap-1 px-1 py-2 text-center rounded-lg text-xs font-semibold transition sm:gap-1.5 sm:px-4 ${
                 activeTab === "teachers"
                   ? "bg-blue-950 text-white"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              <Users className="w-3.5 h-3.5" /> Faculty ({teachers.length})
+              <Users className="hidden size-3.5 shrink-0 sm:block" /> Faculty ({teachers.length})
             </button>
             <button
               onClick={() => {
                 setActiveTab("students");
                 setSearchQuery("");
               }}
-              className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+              className={`flex min-h-11 items-center justify-center gap-1 px-1 py-2 text-center rounded-lg text-xs font-semibold transition sm:gap-1.5 sm:px-4 ${
                 activeTab === "students"
                   ? "bg-blue-950 text-white"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              <GraduationCap className="w-3.5 h-3.5" /> Students ({students.length})
+              <GraduationCap className="hidden size-3.5 shrink-0 sm:block" /> Students ({students.length})
             </button>
             <button
               onClick={() => {
                 setActiveTab("subjects");
                 setSearchQuery("");
               }}
-              className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+              className={`flex min-h-11 items-center justify-center gap-1 px-1 py-2 text-center rounded-lg text-xs font-semibold transition sm:gap-1.5 sm:px-4 ${
                 activeTab === "subjects"
                   ? "bg-blue-950 text-white"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
-              <FolderKanban className="w-3.5 h-3.5" /> Subjects &amp; Quizzes
+              <FolderKanban className="hidden size-3.5 shrink-0 sm:block" /> Subjects &amp; Quizzes
             </button>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             {activeTab !== "subjects" && (
-              <div className="relative">
+              <div className="relative w-full sm:w-56">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
                 <input
                   type="text"
                   placeholder={`Search ${activeTab}...`}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-8 pr-3 py-2 bg-white border border-slate-200 focus:border-blue-900 focus:outline-none rounded-xl text-xs w-56"
+                  className="pl-8 pr-3 py-2 bg-white border border-slate-200 focus:border-blue-900 focus:outline-none rounded-xl text-xs min-h-11 w-full"
                 />
               </div>
             )}
@@ -371,7 +371,7 @@ export default function SuperAdminConsole() {
             {activeTab === "teachers" && (
               <button
                 onClick={() => openCreateModal("teacher")}
-                className="bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl flex items-center gap-1.5 transition"
+                className="bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold min-h-11 w-full justify-center px-4 py-2.5 rounded-xl flex items-center gap-1.5 transition sm:w-auto"
               >
                 <UserPlus className="w-3.5 h-3.5" /> Add Faculty Account
               </button>
@@ -380,7 +380,7 @@ export default function SuperAdminConsole() {
             {activeTab === "students" && (
               <button
                 onClick={() => openCreateModal("student")}
-                className="bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold px-4 py-2.5 rounded-xl flex items-center gap-1.5 transition"
+                className="bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold min-h-11 w-full justify-center px-4 py-2.5 rounded-xl flex items-center gap-1.5 transition sm:w-auto"
               >
                 <UserPlus className="w-3.5 h-3.5" /> Add Student Account
               </button>
@@ -403,7 +403,7 @@ export default function SuperAdminConsole() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table aria-label="Faculty directory" className="management-records w-full text-left text-xs">
                   <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
                     <tr>
                       <th className="py-3.5 px-4">Faculty Name</th>
@@ -417,17 +417,17 @@ export default function SuperAdminConsole() {
                   <tbody className="divide-y divide-slate-100">
                     {filteredTeachers.map((t) => (
                       <tr key={t.id} className="hover:bg-slate-50/70">
-                        <td className="py-3.5 px-4 font-bold text-slate-900">{t.full_name}</td>
-                        <td className="py-3.5 px-4 font-mono text-slate-700">{t.email}</td>
-                        <td className="py-3.5 px-4 text-slate-600">
+                        <th scope="row" className="py-3.5 px-4 font-bold text-slate-900">{t.full_name}</th>
+                        <td data-label="Email" className="py-3.5 px-4 font-mono text-slate-700">{t.email}</td>
+                        <td data-label="Department / ID" className="py-3.5 px-4 text-slate-600">
                           {t.department || "—"}
                           {t.employee_id ? ` • ${t.employee_id}` : ""}
                         </td>
-                        <td className="py-3.5 px-4 text-slate-600">{t.phone || "—"}</td>
-                        <td className="py-3.5 px-4 text-slate-400">
+                        <td data-label="Phone" className="py-3.5 px-4 text-slate-600">{t.phone || "—"}</td>
+                        <td data-label="Created" className="py-3.5 px-4 text-slate-400">
                           {new Date(t.created_at).toLocaleDateString()}
                         </td>
-                        <td className="py-3.5 px-4">
+                        <td data-label="Actions" className="py-3.5 px-4">
                           <div className="flex items-center justify-end gap-2">
                             <button
                               onClick={() => openEditModal(t)}
@@ -462,7 +462,7 @@ export default function SuperAdminConsole() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table aria-label="Student directory" className="management-records w-full text-left text-xs">
                   <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
                     <tr>
                       <th className="py-3.5 px-4">Student Name</th>
@@ -476,16 +476,16 @@ export default function SuperAdminConsole() {
                   <tbody className="divide-y divide-slate-100">
                     {filteredStudents.map((s) => (
                       <tr key={s.id} className="hover:bg-slate-50/70">
-                        <td className="py-3.5 px-4 font-bold text-slate-900">{s.full_name}</td>
-                        <td className="py-3.5 px-4 font-mono font-semibold text-blue-950">
+                        <th scope="row" className="py-3.5 px-4 font-bold text-slate-900">{s.full_name}</th>
+                        <td data-label="Roll No" className="py-3.5 px-4 font-mono font-semibold text-blue-950">
                           {s.roll_no || "—"}
                         </td>
-                        <td className="py-3.5 px-4 font-mono text-slate-700">{s.email}</td>
-                        <td className="py-3.5 px-4 text-slate-600">{s.university || "—"}</td>
-                        <td className="py-3.5 px-4 text-slate-400">
+                        <td data-label="Email" className="py-3.5 px-4 font-mono text-slate-700">{s.email}</td>
+                        <td data-label="University" className="py-3.5 px-4 text-slate-600">{s.university || "—"}</td>
+                        <td data-label="Joined" className="py-3.5 px-4 text-slate-400">
                           {new Date(s.created_at).toLocaleDateString()}
                         </td>
-                        <td className="py-3.5 px-4">
+                        <td data-label="Actions" className="py-3.5 px-4">
                           <div className="flex items-center justify-end gap-2">
                             <button
                               onClick={() => openEditModal(s)}
@@ -524,7 +524,7 @@ export default function SuperAdminConsole() {
                 <div className="p-8 text-center text-xs text-slate-500">No subjects created yet.</div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
+                  <table aria-label="All subjects" className="management-records w-full text-left text-xs">
                     <thead className="bg-slate-50/60 text-slate-500 border-b border-slate-200">
                       <tr>
                         <th className="py-3 px-4">Course &amp; Title</th>
@@ -537,20 +537,21 @@ export default function SuperAdminConsole() {
                     <tbody className="divide-y divide-slate-100">
                       {subjects.map((sub) => (
                         <tr key={sub.id} className="hover:bg-slate-50/60">
-                          <td className="py-3.5 px-4">
+                          <th scope="row" className="py-3.5 px-4">
                             <span className="font-mono font-semibold text-blue-950 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded mr-2">
                               {sub.course_code || "SUBJ"}
                             </span>
                             <span className="font-bold text-slate-900">{sub.title}</span>
-                          </td>
-                          <td className="py-3.5 px-4 text-slate-700">{sub.teacher_name}</td>
-                          <td className="py-3.5 px-4 tabular-nums font-semibold">
+                          </th>
+                          <td data-label="Instructor" className="py-3.5 px-4 text-slate-700">{sub.teacher_name}</td>
+                          <td data-label="Enrolled" className="py-3.5 px-4 tabular-nums font-semibold">
                             {sub.enrolled_count ?? 0}
                           </td>
-                          <td className="py-3.5 px-4 tabular-nums">{sub.quiz_count ?? 0}</td>
-                          <td className="py-3.5 px-4 text-right">
+                          <td data-label="Quizzes" className="py-3.5 px-4 tabular-nums">{sub.quiz_count ?? 0}</td>
+                          <td data-label="Actions" className="py-3.5 px-4 text-right">
                             <button
                               onClick={() => handleDeleteSubject(sub)}
+                              aria-label="Delete subject"
                               className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -574,7 +575,7 @@ export default function SuperAdminConsole() {
                 <div className="p-8 text-center text-xs text-slate-500">No assessments created yet.</div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
+                  <table aria-label="All assessments" className="management-records w-full text-left text-xs">
                     <thead className="bg-slate-50/60 text-slate-500 border-b border-slate-200">
                       <tr>
                         <th className="py-3 px-4">Quiz Title</th>
@@ -587,14 +588,14 @@ export default function SuperAdminConsole() {
                     <tbody className="divide-y divide-slate-100">
                       {quizzes.map((q) => (
                         <tr key={q.id} className="hover:bg-slate-50/60">
-                          <td className="py-3.5 px-4 font-bold text-slate-900">{q.title}</td>
-                          <td className="py-3.5 px-4 tabular-nums text-slate-600">
+                          <th scope="row" className="py-3.5 px-4 font-bold text-slate-900">{q.title}</th>
+                          <td data-label="Pool / Exam" className="py-3.5 px-4 tabular-nums text-slate-600">
                             {q.settings.questionCount} of {q.question_pool_size ?? 0} Qs
                           </td>
-                          <td className="py-3.5 px-4 tabular-nums font-bold">
+                          <td data-label="Attempts" className="py-3.5 px-4 tabular-nums font-bold">
                             {q.attempt_count ?? 0}
                           </td>
-                          <td className="py-3.5 px-4">
+                          <td data-label="Status" className="py-3.5 px-4">
                             <span
                               className={`px-2 py-0.5 rounded-full font-semibold ${
                                 q.is_active
@@ -605,7 +606,7 @@ export default function SuperAdminConsole() {
                               {q.is_active ? "Open" : "Closed"}
                             </span>
                           </td>
-                          <td className="py-3.5 px-4">
+                          <td data-label="Controls" className="py-3.5 px-4">
                             <div className="flex items-center justify-end gap-2">
                               <Link
                                 href={`/admin/${q.id}`}
@@ -615,6 +616,7 @@ export default function SuperAdminConsole() {
                               </Link>
                               <button
                                 onClick={() => handleDeleteQuiz(q)}
+                                aria-label="Delete assessment"
                                 className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -634,8 +636,8 @@ export default function SuperAdminConsole() {
 
       {/* CREATE USER MODAL */}
       {createModalRole && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-2xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 space-y-5 shadow-lg">
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-3 backdrop-blur-2xs sm:p-4">
+          <div className="bg-white border border-slate-200 max-h-[calc(100dvh-1.5rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl p-4 shadow-lg sm:max-h-[calc(100dvh-2rem)] sm:p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-bold text-base text-slate-900">
                 {createModalRole === "teacher" ? "Create Faculty Account" : "Create Student Account"}
@@ -692,7 +694,7 @@ export default function SuperAdminConsole() {
               </div>
 
               {createModalRole === "teacher" ? (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">
                       Department (Optional)
@@ -717,7 +719,7 @@ export default function SuperAdminConsole() {
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">
                       Roll Number (Optional)
@@ -753,7 +755,7 @@ export default function SuperAdminConsole() {
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex flex-wrap justify-end gap-2 pt-2 [&>button]:min-h-11">
                 <button
                   type="button"
                   onClick={() => setCreateModalRole(null)}
@@ -776,8 +778,8 @@ export default function SuperAdminConsole() {
 
       {/* EDIT USER MODAL */}
       {editingUser && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-2xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 space-y-5 shadow-lg">
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-3 backdrop-blur-2xs sm:p-4">
+          <div className="bg-white border border-slate-200 max-h-[calc(100dvh-1.5rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-2xl p-4 shadow-lg sm:max-h-[calc(100dvh-2rem)] sm:p-6 space-y-5">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="font-bold text-base text-slate-900">
                 Edit {editingUser.role === "teacher" ? "Faculty" : "Student"} Account
@@ -830,7 +832,7 @@ export default function SuperAdminConsole() {
               </div>
 
               {editingUser.role === "teacher" ? (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">Department</label>
                     <input
@@ -849,7 +851,7 @@ export default function SuperAdminConsole() {
                   </div>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">Roll Number</label>
                     <input
@@ -878,7 +880,7 @@ export default function SuperAdminConsole() {
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-2">
+              <div className="flex flex-wrap justify-end gap-2 pt-2 [&>button]:min-h-11">
                 <button
                   type="button"
                   onClick={() => setEditingUser(null)}

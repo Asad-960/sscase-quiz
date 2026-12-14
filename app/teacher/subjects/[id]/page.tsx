@@ -3,23 +3,21 @@ import { Suspense } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import { GrandQuizForm } from "./grand-quiz-form";
 import { importQuestions } from "@/lib/question-import";
-import {
-  QuestionItem,
-  QuizRecord,
-  SubjectEnrollmentRecord,
-  SubjectRecord,
-  supabase,
-} from "@/lib/supabase";
+import { supabase } from "@/lib/supabase";
+import type { QuestionItem, QuizRecord, SubjectEnrollmentRecord, SubjectRecord } from "@/lib/types";
 import {
   createSubjectQuizAction,
   deleteTeacherQuizAction,
+  toggleQuizSettingAction,
+} from "@/app/actions/teacher-quizzes";
+import {
   getTeacherSubjectDetailAction,
   regenerateSubjectInviteAction,
   removeStudentFromSubjectAction,
-  toggleQuizSettingAction,
   updateSubjectAction,
-} from "@/app/actions";
+} from "@/app/actions/teacher-subjects";
 import {
   ArrowLeft,
   BookOpen,
@@ -75,10 +73,12 @@ function TeacherSubjectDetailPageInner() {
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
 
-  const [activeTab, setActiveTab] = useState<"quizzes" | "create" | "students">("quizzes");
+  const [activeTab, setActiveTab] = useState<"quizzes" | "create" | "grand" | "students">("quizzes");
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [copiedQuizId, setCopiedQuizId] = useState<string | null>(null);
   const [studentSearch, setStudentSearch] = useState("");
+  const [grandQuizPublished, setGrandQuizPublished] = useState(false);
+  const [grandQuizRefreshError, setGrandQuizRefreshError] = useState(false);
 
   // Quiz Uploader State
   const [quizTitle, setQuizTitle] = useState("");
@@ -377,18 +377,18 @@ function TeacherSubjectDetailPageInner() {
   });
 
   return (
-    <main className="min-h-screen bg-slate-50 text-slate-900">
+    <main className="management-layout min-h-dvh bg-slate-50 text-slate-900">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 min-h-16 flex items-center justify-between gap-2 py-2 sm:gap-4">
           <div className="flex items-center gap-3">
             <Link
               href="/teacher"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 border border-slate-200 px-3 py-1.5 rounded-lg"
+              className="inline-flex min-h-11 shrink-0 items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 border border-slate-200 px-3 py-1.5 rounded-lg"
             >
               <ArrowLeft className="w-3.5 h-3.5" /> My Subjects
             </Link>
-            <div className="h-4 w-px bg-slate-200" />
-            <div className="flex items-center gap-2">
+            <div className="hidden h-4 w-px bg-slate-200 sm:block" />
+            <div className="hidden items-center gap-2 sm:flex">
               <BookOpen className="w-4 h-4 text-blue-950" />
               <span className="font-bold text-sm text-slate-900">Quiz @ Case</span>
             </div>
@@ -397,19 +397,19 @@ function TeacherSubjectDetailPageInner() {
           <button
             onClick={handleExportGradebook}
             disabled={exporting}
-            className="text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3.5 py-2 rounded-xl flex items-center gap-1.5 transition"
+            className="text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 min-h-11 px-2.5 py-2 sm:px-3.5 rounded-xl flex items-center gap-1.5 transition"
           >
-            <Download className="w-3.5 h-3.5" /> {exporting ? "Exporting…" : "Export Subject Gradebook (.xlsx)"}
+            <Download className="size-4 shrink-0" aria-hidden="true" /> {exporting ? "Exporting…" : "Export Gradebook"}
           </button>
         </div>
       </header>
       {exportError && <p role="alert" className="mx-auto max-w-7xl px-4 pt-3 text-sm text-rose-700">{exportError}</p>}
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-5 sm:py-8 sm:space-y-6">
         {/* Subject Banner & Invite Controls */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 flex flex-col [overflow-wrap:anywhere] lg:flex-row lg:items-center justify-between gap-5">
           <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono font-semibold text-xs text-blue-950 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-md">
                 {subject.course_code || "SUBJECT"}
               </span>
@@ -425,11 +425,11 @@ function TeacherSubjectDetailPageInner() {
 
           {/* Student Invitation Link Card */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5 max-w-md w-full">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-800">Student Invitation Link</span>
               <button
                 onClick={handleToggleInviteActive}
-                className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${
+                className={`text-[11px] font-semibold min-h-11 px-3 rounded-full border ${
                   subject.is_invite_active
                     ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                     : "bg-slate-200 text-slate-600 border-slate-300"
@@ -440,14 +440,14 @@ function TeacherSubjectDetailPageInner() {
             </div>
 
             <div className="flex items-center gap-2">
-              <code className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-700 truncate">
+              <code className="min-w-0 flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-700 truncate">
                 {typeof window !== "undefined"
                   ? `${window.location.origin}/join/${subject.invite_code}`
                   : `/join/${subject.invite_code}`}
               </code>
               <button
                 onClick={copyInviteLink}
-                className="px-3 py-1.5 rounded-lg bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold flex items-center gap-1 shrink-0"
+                className="min-h-11 px-3 py-1.5 rounded-lg bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold flex items-center gap-1 shrink-0"
               >
                 {copiedInvite ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 {copiedInvite ? "Copied" : "Copy"}
@@ -455,7 +455,8 @@ function TeacherSubjectDetailPageInner() {
               <button
                 onClick={handleRegenerateInvite}
                 title="Generate New Invite Code"
-                className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600"
+                aria-label="Generate new invite code"
+                className="grid size-11 shrink-0 place-items-center rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
               </button>
@@ -464,38 +465,70 @@ function TeacherSubjectDetailPageInner() {
         </div>
 
         {/* Workspace Navigation Tabs */}
-        <div className="flex flex-wrap bg-white p-1 rounded-xl border border-slate-200 self-start w-fit">
+        <div className="grid grid-cols-2 gap-1 bg-white min-[450px]:grid-cols-4 p-1 rounded-xl border border-slate-200 sm:flex sm:w-fit">
           <button
             onClick={() => setActiveTab("quizzes")}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+            className={`flex min-h-11 items-center justify-center gap-1 px-1 py-2 text-center rounded-lg text-xs font-semibold transition sm:gap-1.5 sm:px-4 ${
               activeTab === "quizzes"
                 ? "bg-blue-950 text-white"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <LayoutList className="w-3.5 h-3.5" /> Subject Quizzes ({quizzes.length})
+            <LayoutList className="hidden size-3.5 shrink-0 sm:block" /> Subject Quizzes ({quizzes.length})
           </button>
           <button
             onClick={() => setActiveTab("create")}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+            className={`flex min-h-11 items-center justify-center gap-1 px-1 py-2 text-center rounded-lg text-xs font-semibold transition sm:gap-1.5 sm:px-4 ${
               activeTab === "create"
                 ? "bg-blue-950 text-white"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <Plus className="w-3.5 h-3.5" /> Upload New Quiz
+            <Plus className="hidden size-3.5 shrink-0 sm:block" /> Upload New Quiz
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("grand")}
+            aria-pressed={activeTab === "grand"}
+            className={`min-h-11 rounded-lg p-2 text-xs font-semibold sm:px-4 ${
+              activeTab === "grand" ? "bg-blue-950 text-white" : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            Grand Quiz
           </button>
           <button
             onClick={() => setActiveTab("students")}
-            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold transition ${
+            className={`flex min-h-11 items-center justify-center gap-1 px-1 py-2 text-center rounded-lg text-xs font-semibold transition sm:gap-1.5 sm:px-4 ${
               activeTab === "students"
                 ? "bg-blue-950 text-white"
                 : "text-slate-600 hover:text-slate-900"
             }`}
           >
-            <Users className="w-3.5 h-3.5" /> Enrolled Students ({enrollments.length})
+            <Users className="hidden size-3.5 shrink-0 sm:block" /> Enrolled Students ({enrollments.length})
           </button>
         </div>
+
+        {activeTab === "quizzes" && grandQuizPublished && (
+          <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+            {grandQuizRefreshError
+              ? "Grand Quiz published. Reload this page to refresh the quiz list."
+              : "Grand Quiz published with a fixed question set."}
+          </p>
+        )}
+
+        {activeTab === "grand" && (
+          <GrandQuizForm
+            accessToken={accessToken}
+            subjectId={subject.id}
+            quizzes={quizzes}
+            onPublished={() => {
+              setGrandQuizPublished(true);
+              setGrandQuizRefreshError(false);
+              setActiveTab("quizzes");
+              void loadSubjectData(accessToken).catch(() => setGrandQuizRefreshError(true));
+            }}
+          />
+        )}
 
         {/* TAB 1: SUBJECT QUIZZES */}
         {activeTab === "quizzes" && (
@@ -514,7 +547,7 @@ function TeacherSubjectDetailPageInner() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table aria-label="Subject assessments" className="management-records w-full text-left text-xs">
                   <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
                     <tr>
                       <th className="py-3.5 px-4">Quiz Title</th>
@@ -527,17 +560,22 @@ function TeacherSubjectDetailPageInner() {
                   <tbody className="divide-y divide-slate-100">
                     {quizzes.map((q) => (
                       <tr key={q.id} className="hover:bg-slate-50/70">
-                        <td className="py-4 px-4">
+                        <th scope="row" className="py-4 px-4">
                           <div className="font-bold text-slate-900 text-sm">{q.title}</div>
+                          {q.settings.isGrandQuiz && (
+                            <span className="mt-1 inline-block rounded-md bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-950">
+                              Grand Quiz
+                            </span>
+                          )}
                           <div className="text-[11px] text-slate-400 mt-0.5">
                             Monitor Passcode:{" "}
                             <span className="font-mono text-slate-600">{q.admin_code}</span>
                             {q.opens_at &&
                               ` • Opens ${new Date(q.opens_at).toLocaleDateString()}`}
                           </div>
-                        </td>
+                        </th>
 
-                        <td className="py-4 px-4 text-slate-600 tabular-nums">
+                        <td data-label="Pool / Exam" className="py-4 px-4 text-slate-600 tabular-nums">
                           {q.settings.questionCount} of {q.question_pool_size ?? 0} Qs
                           <div className="text-[11px] text-slate-400">
                             {q.settings.timerMinutes > 0
@@ -546,11 +584,11 @@ function TeacherSubjectDetailPageInner() {
                           </div>
                         </td>
 
-                        <td className="py-4 px-4 font-bold text-slate-900 text-sm tabular-nums">
+                        <td data-label="Attempts" className="py-4 px-4 font-bold text-slate-900 text-sm tabular-nums">
                           {q.attempt_count ?? 0}
                         </td>
 
-                        <td className="py-4 px-4">
+                        <td data-label="Rules & Feature Toggles" className="py-4 px-4">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               onClick={() =>
@@ -617,8 +655,8 @@ function TeacherSubjectDetailPageInner() {
                           </div>
                         </td>
 
-                        <td className="py-4 px-4">
-                          <div className="flex items-center justify-end gap-1.5">
+                        <td data-label="Controls" className="py-4 px-4">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
                             <button
                               onClick={() => {
                                 navigator.clipboard.writeText(
@@ -670,7 +708,7 @@ function TeacherSubjectDetailPageInner() {
 
         {/* TAB 2: UPLOAD NEW QUIZ */}
         {activeTab === "create" && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 [&>*]:min-w-0">
             <div className="lg:col-span-7 space-y-6">
               <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
                 <div className="flex items-center justify-between">
@@ -803,7 +841,7 @@ function TeacherSubjectDetailPageInner() {
                         {copiedSample ? "Copied" : "Copy"}
                       </button>
                     </div>
-                    <div className="flex items-center justify-between text-xs text-slate-500">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                       <span>Supports &quot;explanation&quot; or &quot;note&quot; key per question.</span>
                       <button
                         type="button"
@@ -817,7 +855,7 @@ function TeacherSubjectDetailPageInner() {
                 ) : (
                   <div className="space-y-3">
                     <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                      <table className="w-full text-left text-xs">
+                      <table aria-label="Spreadsheet example" className="management-records w-full text-left text-xs">
                         <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                           <tr>
                             <th className="p-2.5">Col A: Question</th>
@@ -828,21 +866,21 @@ function TeacherSubjectDetailPageInner() {
                         </thead>
                         <tbody className="divide-y divide-slate-100 text-slate-700">
                           <tr>
-                            <td className="p-2.5">LIFO structure?</td>
-                            <td className="p-2.5">Queue | Stack | List | Tree</td>
-                            <td className="p-2.5 font-semibold text-emerald-700">Stack</td>
-                            <td className="p-2.5 text-slate-500">Pushes/pops from top</td>
+                            <th scope="row" className="p-2.5">LIFO structure?</th>
+                            <td data-label="Col B–E: Options" className="p-2.5">Queue | Stack | List | Tree</td>
+                            <td data-label="Col F: Answer" className="p-2.5 font-semibold text-emerald-700">Stack</td>
+                            <td data-label="Col G: Note / Explanation" className="p-2.5 text-slate-500">Pushes/pops from top</td>
                           </tr>
                           <tr>
-                            <td className="p-2.5">Binary search?</td>
-                            <td className="p-2.5">O(1) | O(log n) | O(n) | O(n²)</td>
-                            <td className="p-2.5 font-semibold text-emerald-700">B</td>
-                            <td className="p-2.5 text-slate-500">Halves space each step</td>
+                            <th scope="row" className="p-2.5">Binary search?</th>
+                            <td data-label="Col B–E: Options" className="p-2.5">O(1) | O(log n) | O(n) | O(n²)</td>
+                            <td data-label="Col F: Answer" className="p-2.5 font-semibold text-emerald-700">B</td>
+                            <td data-label="Col G: Note / Explanation" className="p-2.5 text-slate-500">Halves space each step</td>
                           </tr>
                         </tbody>
                       </table>
                     </div>
-                    <div className="flex items-center justify-between text-xs text-slate-500">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                       <span>Header row 1 is skipped automatically.</span>
                       <button
                         type="button"
@@ -886,7 +924,7 @@ function TeacherSubjectDetailPageInner() {
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
                         Questions / Student
@@ -914,7 +952,7 @@ function TeacherSubjectDetailPageInner() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div>
                       <label className="block font-semibold text-slate-700 mb-1">
                         Opens At (Optional)
@@ -1042,7 +1080,7 @@ function TeacherSubjectDetailPageInner() {
                   placeholder="Filter by name, roll no, email..."
                   value={studentSearch}
                   onChange={(e) => setStudentSearch(e.target.value)}
-                  className="pl-8 pr-3 py-2 bg-white border border-slate-200 focus:border-blue-900 focus:outline-none rounded-xl text-xs w-64"
+                  className="w-full min-h-11 pl-8 pr-3 py-2 bg-white border border-slate-200 focus:border-blue-900 focus:outline-none rounded-xl text-xs sm:w-64"
                 />
               </div>
             </div>
@@ -1056,7 +1094,7 @@ function TeacherSubjectDetailPageInner() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table aria-label="Enrolled students" className="management-records w-full text-left text-xs">
                   <thead className="bg-slate-50 text-slate-500 uppercase tracking-wider border-b border-slate-200">
                     <tr>
                       <th className="py-3.5 px-4">Student Name</th>
@@ -1071,25 +1109,25 @@ function TeacherSubjectDetailPageInner() {
                   <tbody className="divide-y divide-slate-100">
                     {filteredEnrollments.map((enr) => (
                       <tr key={enr.id} className="hover:bg-slate-50/70">
-                        <td className="py-3.5 px-4 font-bold text-slate-900">
+                        <th scope="row" className="py-3.5 px-4 font-bold text-slate-900">
                           {enr.student?.full_name || "Student"}
-                        </td>
-                        <td className="py-3.5 px-4 font-mono font-semibold text-blue-950">
+                        </th>
+                        <td data-label="Roll No" className="py-3.5 px-4 font-mono font-semibold text-blue-950">
                           {enr.student?.roll_no || "—"}
                         </td>
-                        <td className="py-3.5 px-4 text-slate-600">
+                        <td data-label="University" className="py-3.5 px-4 text-slate-600">
                           {enr.student?.university || "—"}
                         </td>
-                        <td className="py-3.5 px-4 font-mono text-slate-600">
+                        <td data-label="Email" className="py-3.5 px-4 font-mono text-slate-600">
                           {enr.student?.email || "—"}
                         </td>
-                        <td className="py-3.5 px-4 tabular-nums font-semibold text-slate-800">
+                        <td data-label="Completed Quizzes" className="py-3.5 px-4 tabular-nums font-semibold text-slate-800">
                           {enr.completed_quizzes ?? 0} / {quizzes.length}
                         </td>
-                        <td className="py-3.5 px-4 text-slate-400">
+                        <td data-label="Enrolled On" className="py-3.5 px-4 text-slate-400">
                           {new Date(enr.enrolled_at).toLocaleDateString()}
                         </td>
-                        <td className="py-3.5 px-4 text-right">
+                        <td data-label="Roster Action" className="py-3.5 px-4 text-right">
                           <button
                             onClick={() => handleRemoveStudent(enr)}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 font-semibold transition"

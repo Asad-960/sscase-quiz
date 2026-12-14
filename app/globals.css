@@ -24,3 +24,78 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+
+@media (width < 48rem) {
+  .management-layout :is(input:not([type]), input[type="text"], input[type="email"],
+    input[type="password"], input[type="number"], input[type="tel"],
+    input[type="date"], input[type="datetime-local"], select, textarea) {
+    min-width: 0;
+    font-size: 1rem;
+  }
+
+  .management-records,
+  .management-records tbody {
+    display: block;
+  }
+
+  .management-records thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .management-records tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: .75rem;
+    align-items: start;
+    padding: 1rem;
+  }
+
+  .management-records tbody :is(th, td) {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  .management-records tbody th {
+    grid-column: 1 / -1;
+    font-size: .9375rem;
+    color: var(--color-slate-900);
+  }
+
+  .management-records tbody td[data-label]::before {
+    display: block;
+    margin-bottom: .1875rem;
+    color: var(--color-slate-600);
+    font: 600 .6875rem/1.25 Arial, Helvetica, sans-serif;
+    content: attr(data-label) / "";
+  }
+
+  .management-records td[data-label="Rules & Feature Toggles"],
+  .management-records td[data-label="Actions"],
+  .management-records td[data-label="Controls"],
+  .management-records td[data-label="Roster Action"],
+  .management-records td[data-label="Invigilator Controls"] {
+    grid-column: 1 / -1;
+  }
+
+  .management-records td:empty {
+    display: none;
+  }
+
+  .management-records td :is(a, button) {
+    min-height: 2.75rem;
+  }
+
+  .management-records td:last-child :is(a, button) {
+    min-width: 2.75rem;
+    justify-content: center;
+  }
+}

@@ -10,7 +10,7 @@ import {
   remainingAttemptSeconds,
   responsesForSubmission,
 } from "../lib/quiz-engine.ts";
-import type { AttemptRecord } from "../lib/supabase";
+import type { AttemptRecord } from "../lib/types";
 
 const original = { question: "Original question", options: ["Correct", "Other"], correctAnswer: "Correct", explanation: "Note" };
 const edited = { ...original, question: "Updated question", correctAnswer: "Other" };

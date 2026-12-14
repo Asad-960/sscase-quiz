@@ -1,5 +1,5 @@
 import type { WorkBook } from "xlsx";
-import type { QuestionItem } from "./supabase";
+import type { QuestionItem } from "./types";
 import { questionError } from "./quiz-validation.ts";
 
 function cell(value: unknown) {

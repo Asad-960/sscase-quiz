@@ -3,11 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { AttemptRecord, SubjectRecord, UserProfile, supabase } from "@/lib/supabase";
+import { supabase } from "@/lib/supabase";
+import type { AttemptRecord, SubjectRecord, UserProfile } from "@/lib/types";
 import {
   enrollStudentByInviteCodeAction,
   getStudentSubjectsPortalAction,
-} from "../actions";
+} from "@/app/actions/student-subjects";
 import {
   ArrowRight,
   BookOpen,
@@ -96,14 +97,14 @@ export default function StudentSubjectsDashboard() {
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 min-h-16 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-blue-950 text-white flex items-center justify-center">
               <BookOpen className="w-4 h-4" />
             </div>
             <div>
               <span className="font-bold text-slate-900 tracking-tight">Quiz @ Case</span>
-              <span className="ml-2 text-[11px] font-semibold uppercase tracking-wider bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded">
+              <span className="ml-2 hidden text-[11px] font-semibold uppercase sm:inline tracking-wider bg-slate-100 text-slate-700 border border-slate-200 px-2 py-0.5 rounded">
                 Student Portal
               </span>
             </div>
@@ -118,7 +119,7 @@ export default function StudentSubjectsDashboard() {
             </div>
             <button
               onClick={handleSignOut}
-              className="text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 bg-white px-3 py-2 rounded-lg flex items-center gap-1.5 transition"
+              className="text-xs font-medium text-slate-600 hover:text-slate-900 border border-slate-200 bg-white min-h-11 shrink-0 px-3 rounded-lg flex items-center gap-1.5 transition"
             >
               <LogOut className="w-3.5 h-3.5" /> Sign Out
             </button>
@@ -126,9 +127,9 @@ export default function StudentSubjectsDashboard() {
         </div>
       </header>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 space-y-6 sm:py-8 sm:space-y-8">
         {/* Join Subject via Invitation Link / Code */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
             <h1 className="text-xl font-bold text-slate-900">Enrolled Course Subjects</h1>
             <p className="text-xs text-slate-500">
@@ -142,12 +143,12 @@ export default function StudentSubjectsDashboard() {
               placeholder="Paste invite link or code..."
               value={inviteInput}
               onChange={(e) => setInviteInput(e.target.value)}
-              className="px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 focus:border-blue-950 focus:outline-none rounded-xl text-xs sm:w-64"
+              className="px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 focus:border-blue-950 focus:outline-none rounded-xl text-base sm:w-64 sm:text-sm"
             />
             <button
               type="submit"
               disabled={joining || !inviteInput.trim()}
-              className="bg-blue-950 hover:bg-blue-900 disabled:opacity-40 text-white text-xs font-semibold px-4 py-2.5 rounded-xl flex items-center justify-center gap-1.5 shrink-0"
+              className="bg-blue-950 hover:bg-blue-900 disabled:opacity-40 text-white text-xs font-semibold min-h-11 px-4 py-2.5 rounded-xl flex items-center justify-center gap-1.5 shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               {joining ? "Joining..." : "Join Subject"}
@@ -176,7 +177,7 @@ export default function StudentSubjectsDashboard() {
             {subjects.map((subj) => (
               <div
                 key={subj.id}
-                className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col justify-between space-y-5 shadow-2xs"
+                className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col justify-between space-y-4 shadow-2xs"
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
@@ -195,7 +196,7 @@ export default function StudentSubjectsDashboard() {
 
                 <Link
                   href={`/dashboard/subjects/${subj.id}`}
-                  className="w-full bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold py-2.5 rounded-xl flex items-center justify-center gap-1.5 transition"
+                  className="w-full bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold min-h-11 py-2.5 rounded-xl flex items-center justify-center gap-1.5 transition"
                 >
                   Open Subject Quizzes <ArrowRight className="w-3.5 h-3.5" />
                 </Link>
@@ -212,56 +213,37 @@ export default function StudentSubjectsDashboard() {
                 Recent Assessment Activity
               </h2>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50/50 text-slate-500 border-b border-slate-200">
-                  <tr>
-                    <th className="py-3 px-4">Assessment</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4">Score</th>
-                    <th className="py-3 px-4">Date</th>
-                    <th className="py-3 px-4 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {recentAttempts.map((att) => {
-                    const pct =
-                      att.total_q > 0 ? Math.round((att.score / att.total_q) * 100) : 0;
-                    return (
-                      <tr key={att.id} className="hover:bg-slate-50/70">
-                        <td className="py-3.5 px-4 font-bold text-slate-900">{att.quiz_title}</td>
-                        <td className="py-3.5 px-4">
-                          {att.status === "completed" ? (
-                            <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
-                              <CheckCircle2 className="w-3.5 h-3.5" /> Completed
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
-                              <Clock className="w-3.5 h-3.5" /> In Progress (Q{att.current_q}/
-                              {att.total_q})
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4 font-bold tabular-nums">
-                          {att.status === "completed" ? `${att.score}/${att.total_q} (${pct}%)` : "—"}
-                        </td>
-                        <td className="py-3.5 px-4 text-slate-400">
-                          {new Date(att.started_at).toLocaleDateString()}
-                        </td>
-                        <td className="py-3.5 px-4 text-right">
-                          <Link
-                            href={`/quiz/${att.quiz_id}`}
-                            className="text-blue-950 font-semibold hover:underline"
-                          >
-                            {att.status === "completed" ? "View Result" : "Open Quiz"}
-                          </Link>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <ul className="divide-y divide-slate-100">
+              {recentAttempts.map((attempt) => {
+                const completed = attempt.status === "completed";
+                const percentage = attempt.total_q > 0 ? Math.round(attempt.score / attempt.total_q * 100) : 0;
+                return (
+                  <li key={attempt.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-3 text-sm sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:px-5">
+                    <p className="col-span-2 font-semibold [overflow-wrap:anywhere] sm:col-span-1">{attempt.quiz_title}</p>
+                    <div className="col-start-1 row-start-2 text-xs sm:col-start-2 sm:row-start-1">
+                      {completed ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                          <CheckCircle2 className="size-3.5 shrink-0" /> {attempt.score}/{attempt.total_q} ({percentage}%)
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 font-semibold text-amber-700">
+                          <Clock className="size-3.5 shrink-0" /> In progress (Q{attempt.current_q}/{attempt.total_q})
+                        </span>
+                      )}
+                    </div>
+                    <p className="col-start-1 row-start-3 text-xs text-slate-500 sm:col-start-3 sm:row-start-1">
+                      {new Date(attempt.started_at).toLocaleDateString()}
+                    </p>
+                    <Link
+                      href={`/quiz/${attempt.quiz_id}`}
+                      className="col-start-2 row-span-2 row-start-2 inline-flex min-h-11 items-center self-center rounded-lg px-2 text-xs font-semibold text-blue-950 hover:bg-slate-100 hover:underline sm:col-start-4 sm:row-span-1 sm:row-start-1"
+                    >
+                      {completed ? "View Result" : "Open Quiz"}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         )}
       </div>
