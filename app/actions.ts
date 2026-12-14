@@ -1228,46 +1228,41 @@ export async function getStudentSubjectsPortalAction(accessToken: string): Promi
   const student = await resolveStudent(accessToken);
   if (!student) return { ok: false, error: "Unauthorized." };
 
-  const { data: enrollRows } = await supabaseAdmin
-    .from("subject_enrollments")
-    .select("subject_id, enrolled_at")
-    .eq("student_id", student.id)
-    .order("enrolled_at", { ascending: false });
+  const recentAttemptsQuery = supabaseAdmin
+    .from("attempts")
+    .select(ATTEMPT_SUMMARY)
+    .eq("user_id", student.id)
+    .order("started_at", { ascending: false })
+    .limit(25);
 
-  const subjectIds = (enrollRows || []).map((r: { subject_id: string }) => r.subject_id);
-
-  const [{ data: subjectsData }, { data: quizzesData }, { data: attemptsData }] = await Promise.all([
-    subjectIds.length > 0
-      ? supabaseAdmin.from("subjects").select("*").in("id", subjectIds)
-      : Promise.resolve({ data: [] }),
-    subjectIds.length > 0
-      ? supabaseAdmin.from("quizzes").select("id, subject_id, title").in("subject_id", subjectIds)
-      : Promise.resolve({ data: [] }),
-    supabaseAdmin
-      .from("attempts")
-      .select(ATTEMPT_SUMMARY)
-      .eq("user_id", student.id)
-      .order("started_at", { ascending: false })
-      .limit(25),
+  const [{ data: enrollRows }, { data: attemptsData }] = await Promise.all([
+    supabaseAdmin.from("subject_enrollments").select("subject_id")
+      .eq("student_id", student.id)
+      .order("enrolled_at", { ascending: false }),
+    recentAttemptsQuery,
   ]);
 
-  const teacherIds = Array.from(
-    new Set(
-      (subjectsData || [])
-        .map((s: { teacher_id: string | null }) => s.teacher_id)
-        .filter((id): id is string => Boolean(id))
-    )
-  );
+  const subjectIds = (enrollRows || []).map((row) => row.subject_id);
 
-  const { data: teacherProfs } =
-    teacherIds.length > 0
-      ? await supabaseAdmin.from("profiles").select("id, full_name").in("id", teacherIds)
-      : { data: [] };
+  const [subjectDetails, { data: quizzesData }] = await Promise.all([
+    (async () => {
+      if (!subjectIds.length) return { subjects: [], teacherNames: new Map<string, string>() };
 
-  const teacherMap = new Map<string, string>();
-  (teacherProfs || []).forEach((t: { id: string; full_name: string }) =>
-    teacherMap.set(t.id, t.full_name)
-  );
+      const { data } = await supabaseAdmin.from("subjects")
+        .select("id, teacher_id, course_code, title, section, description, invite_code, is_invite_active, created_at")
+        .in("id", subjectIds);
+      const subjects = data || [];
+      const teacherIds = [...new Set(subjects.map((subject) => subject.teacher_id).filter(Boolean))];
+      const { data: teachers } = teacherIds.length
+        ? await supabaseAdmin.from("profiles").select("id, full_name").in("id", teacherIds)
+        : { data: [] };
+      const teacherNames = new Map<string, string>((teachers || []).map((teacher) => [teacher.id, teacher.full_name]));
+      return { subjects, teacherNames };
+    })(),
+    subjectIds.length
+      ? supabaseAdmin.from("quizzes").select("id, subject_id, title").in("subject_id", subjectIds)
+      : Promise.resolve({ data: [] }),
+  ]);
 
   const quizCountMap = new Map<string, number>();
   const quizMetaMap = new Map<string, { title: string; subject_id: string | null }>();
@@ -1278,7 +1273,7 @@ export async function getStudentSubjectsPortalAction(accessToken: string): Promi
     quizMetaMap.set(q.id, { title: q.title, subject_id: q.subject_id });
   });
 
-  const subjects: SubjectRecord[] = (subjectsData || []).map((s: Record<string, unknown>) => ({
+  const subjects: SubjectRecord[] = subjectDetails.subjects.map((s: Record<string, unknown>) => ({
     id: String(s.id),
     teacher_id: (s.teacher_id as string | null) || null,
     course_code: String(s.course_code || ""),
@@ -1288,7 +1283,7 @@ export async function getStudentSubjectsPortalAction(accessToken: string): Promi
     invite_code: String(s.invite_code),
     is_invite_active: Boolean(s.is_invite_active),
     created_at: String(s.created_at),
-    teacher_name: s.teacher_id ? teacherMap.get(String(s.teacher_id)) || "Instructor" : "Instructor",
+    teacher_name: subjectDetails.teacherNames.get(String(s.teacher_id)) || "Instructor",
     quiz_count: quizCountMap.get(String(s.id)) || 0,
   }));
 
@@ -1338,25 +1333,16 @@ export async function getStudentSubjectQuizzesAction(
   if (!subj) return { ok: false, error: "Subject not found." };
 
   const quizIds = (quizzesData || []).map((q: { id: string }) => q.id);
-  const { data: attemptsData } =
-    quizIds.length > 0
-      ? await supabaseAdmin
-          .from("attempts")
-          .select(ATTEMPT_SUMMARY)
-          .eq("user_id", student.id)
-          .in("quiz_id", quizIds)
-          .order("started_at", { ascending: false })
-      : { data: [] };
-
-  let teacherName = "Instructor";
-  if (subj.teacher_id) {
-    const { data: tProf } = await supabaseAdmin
-      .from("profiles")
-      .select("full_name")
-      .eq("id", subj.teacher_id)
-      .single();
-    if (tProf?.full_name) teacherName = tProf.full_name;
-  }
+  const [{ data: attemptsData }, { data: teacher }] = await Promise.all([
+    quizIds.length
+      ? supabaseAdmin.from("attempts").select(ATTEMPT_SUMMARY)
+        .eq("user_id", student.id).in("quiz_id", quizIds)
+        .order("started_at", { ascending: false })
+      : Promise.resolve({ data: [] }),
+    subj.teacher_id
+      ? supabaseAdmin.from("profiles").select("full_name").eq("id", subj.teacher_id).single()
+      : Promise.resolve({ data: null }),
+  ]);
 
   const quizzes: QuizRecord[] = (quizzesData || []).map((q: Record<string, unknown>) => ({
     id: String(q.id),
@@ -1376,7 +1362,7 @@ export async function getStudentSubjectQuizzesAction(
   return {
     ok: true,
     profile: student,
-    subject: { ...(subj as SubjectRecord), teacher_name: teacherName },
+    subject: { ...(subj as SubjectRecord), teacher_name: teacher?.full_name || "Instructor" },
     quizzes,
     attempts: ((attemptsData || []) as AttemptRecord[]).map((attempt) => publicAttempt(attempt)),
   };
@@ -1703,7 +1689,7 @@ export async function autosaveAttemptProgressAction(
 
   const { data: attempt } = await supabaseAdmin
     .from("attempts")
-    .select("*")
+    .select("id, user_id, status, expires_at, quiz_id, question_snapshot, order_map, opt_orders, tab_switches, total_q, revision")
     .eq("id", payload.attemptId)
     .single();
 
@@ -1850,6 +1836,7 @@ export async function getMonitorSessionDataAction(payload: {
   quizId: string;
   accessToken?: string;
   monitorPasscode?: string;
+  includeAnswers?: boolean;
 }): Promise<{
   ok: boolean;
   locked?: boolean;
@@ -1858,15 +1845,14 @@ export async function getMonitorSessionDataAction(payload: {
   quiz?: QuizRecord;
   attempts?: AttemptRecord[];
 }> {
-  const { data: quiz } = await supabaseAdmin
-    .from("quizzes")
-    .select("*")
-    .eq("id", payload.quizId)
-    .single();
-
+  const [{ data: quiz }, { isAdmin, teacher }] = await Promise.all([
+    supabaseAdmin.from("quizzes")
+      .select("id, subject_id, teacher_id, title, course_code, admin_code, is_active, opens_at, closes_at, questions, settings, created_at")
+      .eq("id", payload.quizId)
+      .single(),
+    authorizeTeacherOrAdmin(payload.accessToken),
+  ]);
   if (!quiz) return { ok: false, error: "Quiz not found." };
-
-  const { isAdmin, teacher } = await authorizeTeacherOrAdmin(payload.accessToken);
   const isOwningTeacher = Boolean(teacher && quiz.teacher_id === teacher.id);
   const isPasscodeMatch = matchesMonitorCode(payload.monitorPasscode, quiz.admin_code);
 
@@ -1893,11 +1879,11 @@ export async function getMonitorSessionDataAction(payload: {
   if (!(await finalizeExpiredAttempts(new Map([[payload.quizId, bank]])))) {
     return { ok: false, error: "Unable to finalize expired attempts. The monitor will retry." };
   }
-  const attemptsData = await listQuizAttempts([payload.quizId], true);
+  const attemptsData = await listQuizAttempts([payload.quizId], payload.includeAnswers === true);
   if (!attemptsData) return { ok: false, error: "Unable to refresh the monitor. Please try again." };
 
   const attempts: AttemptRecord[] = attemptsData.map((att) =>
-    publicAttempt(att, att.status === "completed" ? reconstructAttemptAnswers(att, bank) : [])
+    publicAttempt(att, payload.includeAnswers && att.status === "completed" ? reconstructAttemptAnswers(att, bank) : [])
   );
 
   return {

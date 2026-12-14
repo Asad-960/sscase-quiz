@@ -9,7 +9,6 @@ import {
   adminDeleteSubjectAction,
   adminDeleteUserAction,
   adminUpdateUserAction,
-  checkAdminSession,
   deleteQuizAction,
   getAdminOverviewAction,
   logoutAdmin,
@@ -81,11 +80,6 @@ export default function SuperAdminConsole() {
 
   useEffect(() => {
     async function init() {
-      const ok = await checkAdminSession();
-      if (!ok) {
-        router.replace("/");
-        return;
-      }
       await loadOverview();
       setLoading(false);
     }

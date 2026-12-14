@@ -1,4 +1,4 @@
-import * as XLSX from "xlsx";
+import type { WorkBook } from "xlsx";
 import type { QuestionItem } from "./supabase";
 import { questionError } from "./quiz-validation.ts";
 
@@ -35,10 +35,10 @@ function parseJson(text: string) {
   });
 }
 
-function parseSheet(workbook: XLSX.WorkBook) {
+function parseSheet(workbook: WorkBook, xlsx: typeof import("xlsx")) {
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   if (!sheet) throw new Error("The workbook has no sheets.");
-  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false });
+  const rows = xlsx.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false });
   const headerIndex = rows.findIndex((row) => row.some((value) => cell(value)));
   if (headerIndex < 0) return [];
   const header = rows[headerIndex].map((value) => cell(value).toLowerCase().replace(/[\s_-]/g, ""));
@@ -61,10 +61,12 @@ export async function importQuestions(file: File): Promise<QuestionItem[]> {
   let questions: QuestionItem[];
   if (extension === "json") {
     questions = parseJson(await file.text());
-  } else if (extension === "csv") {
-    questions = parseSheet(XLSX.read(await file.text(), { type: "string", raw: true, sheets: 0 }));
-  } else if (extension === "xls" || extension === "xlsx") {
-    questions = parseSheet(XLSX.read(await file.arrayBuffer(), { type: "array", sheets: 0 }));
+  } else if (extension === "csv" || extension === "xls" || extension === "xlsx") {
+    const xlsx = await import("xlsx");
+    const workbook = extension === "csv"
+      ? xlsx.read(await file.text(), { type: "string", raw: true, sheets: 0 })
+      : xlsx.read(await file.arrayBuffer(), { type: "array", sheets: 0 });
+    questions = parseSheet(workbook, xlsx);
   } else {
     throw new Error("Choose a JSON, CSV, XLS, or XLSX file.");
   }

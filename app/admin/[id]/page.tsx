@@ -1,9 +1,8 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import * as XLSX from "xlsx";
 import { AttemptRecord, QuizRecord, supabase } from "@/lib/supabase";
 import { getMonitorSessionDataAction, monitorAttemptControlAction } from "@/app/actions";
 import {
@@ -29,12 +28,15 @@ function LiveTelemetryMonitorInner() {
   const [savedPasscode, setSavedPasscode] = useState("");
   const [canManage, setCanManage] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const refreshInFlight = useRef<Promise<void> | null>(null);
 
   const [quiz, setQuiz] = useState<QuizRecord | null>(null);
   const [attempts, setAttempts] = useState<AttemptRecord[]>([]);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
 
-  const fetchMonitorData = useCallback(
+  const loadMonitorData = useCallback(
     async (codeArg: string) => {
       const res = await (async () => {
         try {
@@ -76,6 +78,15 @@ function LiveTelemetryMonitorInner() {
     [id]
   );
 
+  const fetchMonitorData = useCallback((code: string) => {
+    if (refreshInFlight.current) return refreshInFlight.current;
+    const request = loadMonitorData(code).finally(() => {
+      refreshInFlight.current = null;
+    });
+    refreshInFlight.current = request;
+    return request;
+  }, [loadMonitorData]);
+
   useEffect(() => {
     if (!id) return;
     const initial = setTimeout(() => void fetchMonitorData(""), 0);
@@ -83,13 +94,13 @@ function LiveTelemetryMonitorInner() {
   }, [id, fetchMonitorData]);
 
   useEffect(() => {
-    if (loading || locked || !id) return;
+    if (loading || locked || !id || exporting || actionBusyId) return;
     const interval = setInterval(() => {
-      void fetchMonitorData(savedPasscode);
+      if (!document.hidden) void fetchMonitorData(savedPasscode);
     }, 5000);
 
     return () => clearInterval(interval);
-  }, [loading, locked, id, savedPasscode, fetchMonitorData]);
+  }, [loading, locked, id, savedPasscode, fetchMonitorData, exporting, actionBusyId]);
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -119,6 +130,7 @@ function LiveTelemetryMonitorInner() {
         setAuthError(res.error || "Action failed.");
         return;
       }
+      await refreshInFlight.current;
       await fetchMonitorData(savedPasscode);
     } catch {
       setAuthError("Unable to confirm the change. Refresh the monitor before trying again.");
@@ -127,60 +139,82 @@ function LiveTelemetryMonitorInner() {
     }
   };
 
-  const handleExportExcel = () => {
-    if (!quiz) return;
-
-    const summaryRows = attempts.map((a) => {
-      const pct = a.total_q > 0 ? Math.round((a.score / a.total_q) * 100) : 0;
-      return {
-        "Student Name": a.student_name,
-        "Roll Number": a.roll_no,
-        University: a.university,
-        Status: a.status === "completed" ? "Completed" : "In Progress",
-        Score: a.score,
-        "Total Questions": a.total_q,
-        "Percentage (%)": pct,
-        "Tab Switches": a.tab_switches,
-        "Started At": new Date(a.started_at).toLocaleString(),
-        "Submitted At": a.submitted_at ? new Date(a.submitted_at).toLocaleString() : "Active",
-      };
-    });
-
-    const detailRows: Record<string, unknown>[] = [];
-    attempts.forEach((a) => {
-      if (Array.isArray(a.answers)) {
-        a.answers.forEach((ans, idx) => {
-          detailRows.push({
-            "Student Name": a.student_name,
-            "Roll Number": a.roll_no,
-            "Question #": idx + 1,
-            Question: ans.question,
-            "Chosen Answer": ans.chosen || "Not Answered",
-            "Correct Answer": ans.correct,
-            Result: ans.isCorrect ? "Correct" : "Incorrect",
-          });
-        });
+  const handleExportExcel = async () => {
+    if (!quiz || exporting) return;
+    setExporting(true);
+    setExportError("");
+    try {
+      const [{ data: { session } }, XLSX] = await Promise.all([
+        supabase.auth.getSession(),
+        import("xlsx"),
+      ]);
+      const result = await getMonitorSessionDataAction({
+        quizId: id,
+        accessToken: session?.access_token,
+        monitorPasscode: savedPasscode || undefined,
+        includeAnswers: true,
+      });
+      if (!result.ok || result.locked || !result.attempts) {
+        setExportError(result.error || "Unable to export results. Check your monitor access and retry.");
+        return;
       }
-    });
 
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(
-      wb,
-      XLSX.utils.json_to_sheet(
-        summaryRows.length > 0 ? summaryRows : [{ Info: "No attempts recorded yet." }]
-      ),
-      "Summary_Results"
-    );
-    XLSX.utils.book_append_sheet(
-      wb,
-      XLSX.utils.json_to_sheet(
-        detailRows.length > 0 ? detailRows : [{ Info: "No completed answers yet." }]
-      ),
-      "Detailed_Answers"
-    );
+      const summaryRows = result.attempts.map((a) => {
+        const pct = a.total_q > 0 ? Math.round((a.score / a.total_q) * 100) : 0;
+        return {
+          "Student Name": a.student_name,
+          "Roll Number": a.roll_no,
+          University: a.university,
+          Status: a.status === "completed" ? "Completed" : "In Progress",
+          Score: a.score,
+          "Total Questions": a.total_q,
+          "Percentage (%)": pct,
+          "Tab Switches": a.tab_switches,
+          "Started At": new Date(a.started_at).toLocaleString(),
+          "Submitted At": a.submitted_at ? new Date(a.submitted_at).toLocaleString() : "Active",
+        };
+      });
 
-    const safeTitle = quiz.title.replace(/[^a-zA-Z0-9_-]/g, "_");
-    XLSX.writeFile(wb, `${safeTitle}_Results.xlsx`);
+      const detailRows: Record<string, unknown>[] = [];
+      result.attempts.forEach((a) => {
+        if (Array.isArray(a.answers)) {
+          a.answers.forEach((ans, idx) => {
+            detailRows.push({
+              "Student Name": a.student_name,
+              "Roll Number": a.roll_no,
+              "Question #": idx + 1,
+              Question: ans.question,
+              "Chosen Answer": ans.chosen || "Not Answered",
+              "Correct Answer": ans.correct,
+              Result: ans.isCorrect ? "Correct" : "Incorrect",
+            });
+          });
+        }
+      });
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(
+        wb,
+        XLSX.utils.json_to_sheet(
+          summaryRows.length > 0 ? summaryRows : [{ Info: "No attempts recorded yet." }]
+        ),
+        "Summary_Results"
+      );
+      XLSX.utils.book_append_sheet(
+        wb,
+        XLSX.utils.json_to_sheet(
+          detailRows.length > 0 ? detailRows : [{ Info: "No completed answers yet." }]
+        ),
+        "Detailed_Answers"
+      );
+
+      const safeTitle = quiz.title.replace(/[^a-zA-Z0-9_-]/g, "_");
+      XLSX.writeFile(wb, `${safeTitle}_Results.xlsx`);
+    } catch {
+      setExportError("Unable to export results. Please try again.");
+    } finally {
+      setExporting(false);
+    }
   };
 
   if (loading) {
@@ -278,9 +312,10 @@ function LiveTelemetryMonitorInner() {
             </button>
             <button
               onClick={handleExportExcel}
+              disabled={exporting}
               className="bg-blue-950 hover:bg-blue-900 text-white text-xs font-semibold px-4 py-2 rounded-xl flex items-center gap-1.5"
             >
-              <Download className="w-3.5 h-3.5" /> Export Excel (.xlsx)
+              <Download className="w-3.5 h-3.5" /> {exporting ? "Exporting..." : "Export Excel (.xlsx)"}
             </button>
           </div>
         </div>
@@ -288,6 +323,7 @@ function LiveTelemetryMonitorInner() {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
         {authError && <p role="alert" className="text-sm text-rose-700">{authError}</p>}
+        {exportError && <p role="alert" className="text-sm text-rose-700">{exportError}</p>}
         <div>
           <h1 className="text-2xl font-bold text-slate-900">{quiz?.title} — Live Telemetry</h1>
           <p className="text-xs text-slate-500 mt-0.5">

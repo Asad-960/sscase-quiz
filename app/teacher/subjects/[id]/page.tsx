@@ -3,7 +3,6 @@ import { Suspense } from "react";
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import * as XLSX from "xlsx";
 import { importQuestions } from "@/lib/question-import";
 import {
   QuestionItem,
@@ -179,6 +178,7 @@ function TeacherSubjectDetailPageInner() {
         setExportError(result.error || "Unable to load current grades.");
         return;
       }
+      const XLSX = await import("xlsx");
       const ws = XLSX.utils.json_to_sheet(result.gradebookRows.length
         ? result.gradebookRows
         : [{ Notice: "No students enrolled in this subject yet." }]);
@@ -267,7 +267,7 @@ function TeacherSubjectDetailPageInner() {
     }
   };
 
-  const downloadTemplate = (type: "json" | "xlsx") => {
+  const downloadTemplate = async (type: "json" | "xlsx") => {
     if (type === "json") {
       const blob = new Blob([JSON.stringify(SAMPLE_JSON, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
@@ -277,6 +277,7 @@ function TeacherSubjectDetailPageInner() {
       a.click();
       URL.revokeObjectURL(url);
     } else {
+      const XLSX = await import("xlsx");
       const ws = XLSX.utils.aoa_to_sheet([
         ["Question", "Option A", "Option B", "Option C", "Option D", "Correct Answer", "Note / Explanation"],
         [
